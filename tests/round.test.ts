@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { GOOF_COOLDOWN, GOOF_SECONDS, POINTS, SPRINT_SECONDS, TAG_COOLDOWN, TICK_RATE, WALK_SPEED } from '../shared/constants';
-import { Act, SLOTS } from '../shared/map';
+import { GOOF_COOLDOWN, GOOF_SECONDS, POINTS, SPRINT_SECONDS, TAG_COOLDOWN, TICK_RATE, TOW_SECONDS, WALK_SPEED } from '../shared/constants';
+import { Act } from '../shared/map';
+import { WORLDS } from '../shared/maps';
 import { Press } from '../shared/protocol';
 import { decodeSnapshot } from '../shared/snapshot';
 import { Round } from '../server/round';
 
-const settings = { duration: 600, npcCount: 40, guesses: 3, giggles: 0 };
+const { slots: SLOTS } = WORLDS.square;
+const settings = { map: 'square' as const, duration: 600, npcCount: 40, guesses: 3, giggles: 0 };
 const make = (ids = ['a', 'b', 'c'], extra = {}) => {
   const r = new Round(1, { ...settings, ...extra }, 'det', ids, 1);
   while (r.phase === 'countdown') r.step();
@@ -241,6 +243,111 @@ describe('round', () => {
       r.input('a', 1, 0, Press.Goof);
       r.step();
       expect(log).toHaveLength(0);
+    });
+  });
+
+  describe('Manny’s Room', () => {
+    const { jail, slots, nav } = WORLDS.school;
+    const school = (ids = ['a', 'b', 'c']) => {
+      const r = make(ids, { map: 'school' });
+      const log: { type: string; players: string[]; rescuer: string | null; points: number }[] = [];
+      r.onCustody = ({ type, players, rescuer, points }) => log.push({ type, players, rescuer, points });
+      return { r, log, det: r.town.bodies[r.detective.entity], body: (id: string) => r.town.bodies[entityOf(r, id)] };
+    };
+    let seq = 0;
+    /** Walks the detective to a place with ordinary inputs. */
+    const walk = (r: Round, x: number, z: number) => {
+      const b = r.town.bodies[r.detective.entity];
+      for (let i = 0; i < 60 * TICK_RATE && Math.hypot(b.x - x, b.z - z) > 0.6; i++) {
+        const wp = nav.findPath(b.x, b.z, x, z).find((q) => Math.hypot(q.x - b.x, q.z - b.z) > 0.25) ?? { x, z };
+        r.input('det', ++seq, 1 + (((Math.round(Math.atan2(wp.z - b.z, wp.x - b.x) / (Math.PI / 4)) % 8) + 8) % 8), Press.None);
+        r.step();
+      }
+    };
+    const lockUp = (s: ReturnType<typeof school>, id: string) => {
+      accuse(s.r, entityOf(s.r, id));
+      Object.assign(s.det, jail!.door);
+      s.r.step();
+    };
+
+    it('leads a caught player there on foot and locks them in', () => {
+      seq = 0;
+      const s = school();
+      Object.assign(s.body('a'), { x: -14, z: 0 });
+      Object.assign(s.det, { x: -13, z: 0 });
+      expect(s.r.tag('det', entityOf(s.r, 'a'))).toMatchObject({ hit: true });
+      expect(s.r.publicState((id) => id.toUpperCase()).prisoners).toEqual([{ entity: entityOf(s.r, 'a'), name: 'A', jailed: false }]);
+      expect(s.r.tag('det', entityOf(s.r, 'a'))).toHaveProperty('error');
+      walk(s.r, 0, 0);
+      expect(Math.hypot(s.body('a').x - s.det.x, s.body('a').z - s.det.z)).toBeLessThan(1.8);
+      expect(s.log).toHaveLength(0);
+      walk(s.r, jail!.door.x, jail!.door.z);
+      expect(s.log).toEqual([{ type: 'jailed', players: ['a'], rescuer: null, points: 0 }]);
+      expect(nav.isReachable(s.body('a').x, s.body('a').z)).toBe(false);
+      expect(s.r.publicState().undercoverLeft).toBe(2);
+      // They can pace up and down in there, and pull faces, but not leave.
+      const x = s.body('a').x;
+      for (let i = 1; i <= 200; i++) { s.r.input('a', i, 1 + (i >> 5) % 8, i === 100 ? Press.Goof : Press.None); s.r.step(); }
+      expect(s.body('a').x).not.toBe(x);
+      expect(nav.isReachable(s.body('a').x, s.body('a').z)).toBe(false);
+    });
+
+    it('lets them slip away if the detective dawdles', () => {
+      const s = school();
+      accuse(s.r, entityOf(s.r, 'a'));
+      for (let i = 0; i < TOW_SECONDS * TICK_RATE + 5; i++) s.r.step();
+      expect(s.log).toMatchObject([{ type: 'escape', players: ['a'], rescuer: null }]);
+      expect(s.r.publicState()).toMatchObject({ undercoverLeft: 3, prisoners: [] });
+      expect(s.r.self('a')).not.toBeNull();
+      expect(accuse(s.r, entityOf(s.r, 'a'))).toMatchObject({ hit: true });
+    });
+
+    it('is opened by an undercover player at the door, but not by an NPC', () => {
+      const s = school();
+      lockUp(s, 'a');
+      lockUp(s, 'b');
+      Object.assign(s.det, { x: -14, z: 0 });
+      const spots = slots.filter((x) => x.kind === jail!.kind);
+      const peek = (entity: number, spot: number) => {
+        s.r.town.free(entity);
+        Object.assign(s.r.town.bodies[entity], { x: spots[spot].x, z: spots[spot].z, daze: 0 });
+        s.r.town.interact(entity);
+      };
+      for (let k = 0; k < 2; k++) for (let i = 0; i < s.r.town.brains.length; i++) if (s.r.town.brains[i] && s.r.town.bodies[i].slot === spots[k].id) s.r.town.free(i);
+      peek(npc(s.r), 0);
+      for (let i = 0; i < 5 * TICK_RATE; i++) s.r.step();
+      expect(s.log.filter((e) => e.type === 'escape')).toHaveLength(0);
+
+      for (let i = 0; i < s.r.town.brains.length; i++) if (s.r.town.brains[i] && s.r.town.bodies[i].slot === spots[1].id) s.r.town.free(i);
+      peek(entityOf(s.r, 'c'), 1);
+      for (let i = 0; i < 5 * TICK_RATE; i++) s.r.step();
+      expect(s.log.at(-1)).toEqual({ type: 'escape', players: ['a', 'b'], rescuer: 'c', points: 2 * POINTS.rescue });
+      expect(s.r.publicState()).toMatchObject({ undercoverLeft: 3, prisoners: [] });
+      for (const id of ['a', 'b']) expect(nav.isReachable(s.body(id).x, s.body(id).z)).toBe(true);
+      for (let i = 0; i < 601 * TICK_RATE; i++) s.r.step();
+      const by = Object.fromEntries(s.r.reveal(names).players.map((p) => [p.id, p]));
+      expect(by.c).toMatchObject({ points: 2 * POINTS.rescue + POINTS.survived, award: { title: 'Jailbreaker' } });
+      expect(by.a.fate).toBe('survived');
+    });
+
+    it('is won by holding everybody at once', () => {
+      const s = school();
+      lockUp(s, 'a');
+      lockUp(s, 'b');
+      accuse(s.r, entityOf(s.r, 'c'));
+      expect(s.r.result).toEqual({ outcome: 'detective', reason: 'all-caught' });
+    });
+
+    it('copes with prisoners who lose their connection', () => {
+      const s = school();
+      lockUp(s, 'a');
+      s.r.autopilot('a');
+      expect(s.r.town.brains[entityOf(s.r, 'a')]).toBeNull();
+      s.r.takeControl('a');
+      expect(s.r.self('a')).not.toBeNull();
+      s.r.abandon('a');
+      expect(s.r.publicState()).toMatchObject({ undercoverLeft: 2, prisoners: [] });
+      expect(decodeSnapshot(s.r.snapshot()).entities.some((e) => e.id === entityOf(s.r, 'a'))).toBe(false);
     });
   });
 });

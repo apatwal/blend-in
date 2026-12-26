@@ -79,7 +79,7 @@ export function RevealPanel() {
         )}
         <details>
           <summary>How points work</summary>
-          <p>Undercover: {POINTS.objective} per errand, {POINTS.allObjectives} for the full list, {POINTS.survived} for not being caught, {POINTS.goof} for goofing off or {POINTS.goofClose} right by the detective. Detective: {POINTS.catch} per catch, {POINTS.cleanSweep} for catching everyone, {POINTS.spareGuess} for each guess to spare.</p>
+          <p>Undercover: {POINTS.objective} per errand, {POINTS.allObjectives} for the full list, {POINTS.survived} for not being caught, {POINTS.goof} for goofing off or {POINTS.goofClose} right by the detective, {POINTS.rescue} for each friend let out of Manny’s Room. Detective: {POINTS.catch} per catch, {POINTS.cleanSweep} for catching everyone, {POINTS.spareGuess} for each guess to spare.</p>
         </details>
       </div>
     </section>

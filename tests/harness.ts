@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect } from 'vitest';
 import type { ClientToServer, GameEvent, PrivateRole, Result, Reveal, RoomState, Seat, ServerToClient } from '../shared/protocol';
 import { decodeSnapshot, type Snapshot } from '../shared/snapshot';
 import { DIR_ANGLE } from '../shared/sim';
-import { findPath } from '../shared/nav';
+import { worldOf } from '../shared/maps';
 import { createApp } from '../server/app';
 
 type Sock = Socket<ServerToClient, ClientToServer>;
@@ -55,7 +55,7 @@ export class Client {
           const r = await this.sock.emitWithAck('tag', entity);
           if (r.ok || !r.error.startsWith('Catch')) return r;
         }
-        const wp = findPath(me.x, me.z, target.x, target.z)[0] ?? target;
+        const wp = worldOf(this.room.round!.map).nav.findPath(me.x, me.z, target.x, target.z)[0] ?? target;
         const want = Math.atan2(wp.z - me.z, wp.x - me.x);
         const dir = 1 + (((Math.round(want / (Math.PI / 4)) % 8) + 8) % 8);
         expect(DIR_ANGLE[dir]).toBeDefined();

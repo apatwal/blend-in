@@ -1,26 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { INTERACT_RANGE, TICK_RATE } from '../shared/constants';
-import { Act, isFree, KIND_LIST, SLOTS } from '../shared/map';
-import { findPath, isReachable, randomPoint } from '../shared/nav';
-import { DIR_ANGLE, findSlot, makeBody, Stage, stepBody, visibleAct } from '../shared/sim';
+import { DETECTIVE_SPEED, INTERACT_RANGE, TICK_RATE, TOW_SECONDS } from '../shared/constants';
+import { Act } from '../shared/map';
+import { MAP_IDS, WORLDS, worldOf } from '../shared/maps';
+import { DIR_ANGLE, makeBody, Stage, stepBody, visibleAct } from '../shared/sim';
 import { decodeSnapshot, encodeSnapshot } from '../shared/snapshot';
 import { Town } from '../shared/town';
 
-describe('map', () => {
+describe.each(MAP_IDS)('map: %s', (id) => {
+  const world = worldOf(id);
+  const { slots: SLOTS, kinds: KIND_LIST, nav } = world;
+
   it('has reachable places for every kind of activity', () => {
     for (const kind of KIND_LIST) expect(SLOTS.filter((s) => s.kind === kind).length, kind).toBeGreaterThanOrEqual(2);
     for (const s of SLOTS) {
-      expect(isFree(s.x, s.z), `slot ${s.id} ${s.kind} at ${s.x},${s.z} is blocked`).toBe(true);
-      expect(isReachable(s.x, s.z), `slot ${s.id} ${s.kind} unreachable`).toBe(true);
-      expect(findSlot(s.x, s.z, () => false)?.id, `slot ${s.id} ${s.kind} cannot be used from its own spot`).toBe(s.id);
+      expect(world.isFree(s.x, s.z), `slot ${s.id} ${s.kind} at ${s.x},${s.z} is blocked`).toBe(true);
+      expect(nav.isReachable(s.x, s.z), `slot ${s.id} ${s.kind} unreachable`).toBe(true);
+      expect(world.findSlot(s.x, s.z, () => false)?.id, `slot ${s.id} ${s.kind} cannot be used from its own spot`).toBe(s.id);
     }
   });
 
   it('routes only along the eight directions a keyboard has', () => {
     for (let i = 0; i < 100; i++) {
-      const a = randomPoint();
-      const b = randomPoint();
-      const path = [a, ...findPath(a.x, a.z, b.x, b.z)];
+      const a = nav.randomPoint();
+      const b = nav.randomPoint();
+      const path = [a, ...nav.findPath(a.x, a.z, b.x, b.z)];
       expect(path[path.length - 1]).toEqual(b);
       for (let k = 1; k < path.length; k++) {
         const angle = Math.atan2(path[k].z - path[k - 1].z, path[k].x - path[k - 1].x) / (Math.PI / 4);
@@ -30,23 +33,26 @@ describe('map', () => {
   });
 });
 
-describe('characters', () => {
+describe.each(MAP_IDS)('characters: %s', (id) => {
+  const world = worldOf(id);
+  const { slots: SLOTS } = world;
+
   it('interact, finish and return to their feet', () => {
-    const s = SLOTS.find((x) => x.kind === 'coin')!;
-    const town = new Town(1);
+    const s = SLOTS.find((x) => x.kind === (id === 'square' ? 'coin' : 'locker'))!;
+    const town = new Town(world, 1);
     town.brains[0] = null;
     town.bodies[0] = makeBody(s.x, s.z, 0);
     town.drive(0, 0, true);
     let done = null;
-    for (let i = 0; i < 4 * TICK_RATE && !done; i++) done = town.drive(0, 0, false);
-    expect(done).toBe('coin');
+    for (let i = 0; i < 5 * TICK_RATE && !done; i++) done = town.drive(0, 0, false);
+    expect(done).toBe(s.kind);
     expect(town.bodies[0].stage).toBe(Stage.Free);
     expect(town.taken(s.id)).toBe(false);
   });
 
   it('keep going when a movement key is still held, and stop on a fresh press', () => {
     const s = SLOTS.find((x) => x.kind === 'bench')!;
-    const town = new Town(1);
+    const town = new Town(world, 1);
     town.brains[0] = null;
     const b = (town.bodies[0] = makeBody(s.x, s.z, 0));
     town.drive(0, 3, true);
@@ -60,18 +66,21 @@ describe('characters', () => {
 
   it('cannot walk through solid things', () => {
     for (let dir = 1; dir <= 8; dir++) {
-      const b = makeBody(0, 5, 0);
+      const b = makeBody(world.start.x, world.start.z, 0);
       for (let i = 0; i < 900; i++) {
-        stepBody(b, dir);
-        expect(isFree(b.x, b.z, 0.33)).toBe(true);
+        stepBody(world, b, dir);
+        expect(world.isFree(b.x, b.z, 0.33)).toBe(true);
       }
     }
   });
 });
 
-describe('the crowd', () => {
+describe.each(MAP_IDS)('the crowd: %s', (id) => {
+  const world = worldOf(id);
+  const { slots: SLOTS, kinds: KIND_LIST } = world;
+
   it('stays lively, varied, inside the walls and never double-books a spot', () => {
-    const town = new Town(60);
+    const town = new Town(world, 60);
     const seen = new Set<number>();
     const visited = new Set<string>();
     let walking = 0;
@@ -86,7 +95,7 @@ describe('the crowd', () => {
       if (t % 10) continue;
       const used = new Set<number>();
       town.bodies.forEach((b, i) => {
-        const act = visibleAct(b);
+        const act = visibleAct(world, b);
         seen.add(act);
         samples++;
         if (act === Act.Walk) walking++;
@@ -99,7 +108,7 @@ describe('the crowd', () => {
           used.add(b.slot);
           expect(town.taken(b.slot)).toBe(true);
         }
-        if (b.stage === Stage.Free && before[i] < 0) expect(isFree(b.x, b.z, 0.3), `${b.x},${b.z}`).toBe(true);
+        if (b.stage === Stage.Free && before[i] < 0) expect(world.isFree(b.x, b.z, 0.3), `${b.x},${b.z}`).toBe(true);
         stillFor[i] = b.stage === Stage.Free && !b.moving ? stillFor[i] + 1 / 3 : 0;
         longest = Math.max(longest, stillFor[i]);
       });
@@ -113,7 +122,7 @@ describe('the crowd', () => {
   });
 
   it('walks in the same eight headings as a player', () => {
-    const town = new Town(50);
+    const town = new Town(world, 50);
     for (let t = 0; t < 30 * TICK_RATE; t++) {
       town.stepNpcs();
       for (const b of town.bodies) {
@@ -123,7 +132,7 @@ describe('the crowd', () => {
   });
 
   it('presses interact from a natural spread of distances', () => {
-    const town = new Town(60);
+    const town = new Town(world, 60);
     const distances: number[] = [];
     const last = town.bodies.map(() => 0 as number);
     for (let t = 0; t < 120 * TICK_RATE; t++) {
@@ -138,6 +147,37 @@ describe('the crowd', () => {
     expect(Math.max(...distances)).toBeLessThanOrEqual(INTERACT_RANGE);
     expect(distances.filter((d) => d > 0.5).length / distances.length).toBeGreaterThan(0.25);
   });
+});
+
+it('locks people up in a place nobody can walk into or out of', () => {
+  const world = WORLDS.school;
+  const jail = world.jail!;
+  for (const c of jail.cell) {
+    expect(world.isFree(c.x, c.z), `${c.x},${c.z}`).toBe(true);
+    expect(world.nav.isReachable(c.x, c.z)).toBe(false);
+    for (let dir = 1; dir <= 8; dir++) {
+      const b = makeBody(c.x, c.z, 0);
+      for (let i = 0; i < 300; i++) {
+        b.sprint = 1;
+        stepBody(world, b, i % 90 < 60 ? dir : 1 + ((dir + i) % 8));
+      }
+      expect(world.nav.isReachable(b.x, b.z), `escaped from ${c.x},${c.z} to ${b.x},${b.z}`).toBe(false);
+    }
+  }
+  expect(world.nav.isReachable(jail.door.x, jail.door.z)).toBe(true);
+  // Even from the far corners there is time to get a prisoner there.
+  let furthest = 0;
+  for (let i = 0; i < 400; i++) {
+    const a = world.nav.randomPoint();
+    let at = a;
+    let length = 0;
+    for (const q of world.nav.findPath(a.x, a.z, jail.door.x, jail.door.z)) {
+      length += Math.hypot(q.x - at.x, q.z - at.z);
+      at = q;
+    }
+    furthest = Math.max(furthest, length / DETECTIVE_SPEED);
+  }
+  expect(furthest).toBeLessThan(TOW_SECONDS - 4);
 });
 
 it('snapshots survive a round trip', () => {

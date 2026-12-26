@@ -7,8 +7,8 @@ import { clock } from './Lobby';
 function Roster() {
   const players = useApp((s) => s.room!.players);
   const me = useApp((s) => s.seat?.playerId);
-  const order = { detective: 0, undercover: 1, lobby: 2, caught: 3, spectating: 4 };
-  const tag = { detective: 'Detective', undercover: 'Undercover', caught: 'Caught', spectating: 'Watching', lobby: '' };
+  const order = { detective: 0, undercover: 1, towed: 2, jailed: 2, lobby: 3, caught: 4, spectating: 5 };
+  const tag = { detective: 'Detective', undercover: 'Undercover', caught: 'Caught', towed: 'Caught', jailed: 'Locked up', spectating: 'Watching', lobby: '' };
   return (
     <ul className="roster">
       {[...players].sort((a, b) => order[a.status] - order[b.status]).map((p) => (
@@ -51,13 +51,32 @@ function Errands() {
   );
 }
 
+function Caught() {
+  const { state, slip } = useApp((s) => s.custody);
+  const alone = useApp((s) => s.room!.round!.undercoverLeft);
+  return (
+    <div className="card">
+      <h2>{state === 1 ? 'You’ve been caught' : 'Locked in Manny’s Room'}</h2>
+      <div className="fate">
+        {state === 1
+          ? `If the detective doesn’t get you to Manny’s Room within ${slip}s, you’re free.`
+          : `${alone === 1 ? 'One friend is' : `${alone} friends are`} still out there. Any of them can let you out at the door.`}
+      </div>
+    </div>
+  );
+}
+
 function Case() {
   const round = useApp((s) => s.room!.round!);
+  const slip = useApp((s) => s.custody.slip);
+  const inside = round.prisoners.filter((p) => p.jailed).length;
   const total = useApp((s) => s.room!.settings.guesses);
   return (
     <div className="card">
       <h2>The case</h2>
       <p className="count"><b>{round.undercoverLeft}</b> still hiding</p>
+      {inside > 0 && <p className="held">{inside} in Manny’s Room</p>}
+      {slip > 0 && <p className="held soon">Slipping away in {slip}s</p>}
       <div className="pips" role="img" aria-label={`${round.guessesLeft} of ${total} wrong guesses left`}>
         {Array.from({ length: total }, (_, i) => <i key={i} className={i < round.guessesLeft ? '' : 'spent'} />)}
       </div>
@@ -72,6 +91,7 @@ function Action() {
   const progress = useApp((s) => s.progress);
   const target = useApp((s) => s.target);
   const touch = useApp((s) => s.touch);
+  const custody = useApp((s) => s.custody);
   if (role === 'detective') {
     if (target === 'none') {
       return touch
@@ -95,7 +115,9 @@ function Action() {
       </div>
     );
   }
-  if (prompt) return <p className={`prompt ${prompt.onList ? 'hot' : ''}`}>{!touch && <kbd>E</kbd>} {prompt.label}{prompt.onList && <em>on your list</em>}</p>;
+  if (custody.state === 1) return <p className="prompt cold">You’ll slip free in {custody.slip}s</p>;
+  if (custody.state === 2) return <p className="hint">{touch ? 'Drag to pace up and down' : <><kbd>WASD</kbd> pace up and down · <kbd>Space</kbd> pull a face</>}</p>;
+  if (prompt) return <p className={`prompt ${prompt.onList || prompt.rescue ? 'hot' : ''}`}>{!touch && <kbd>E</kbd>} {prompt.label}{prompt.rescue ? <em>rescue</em> : prompt.onList && <em>on your list</em>}</p>;
   return touch
     ? <p className="hint">Drag to walk · pinch to zoom</p>
     : <p className="hint"><kbd>WASD</kbd> walk · <kbd>E</kbd> use things · <kbd>Space</kbd> goof off</p>;
@@ -114,8 +136,10 @@ function Pad() {
   const busy = useApp((s) => !!s.progress);
   const target = useApp((s) => s.target);
   const rest = useApp((s) => s.giggle.rest);
+  const custody = useApp((s) => s.custody.state);
+  if (custody === 1) return null;
   if (role === 'undercover') {
-    return <div className="pad">{phase === 'playing' && <button className={`next ${rest > 0 ? 'resting' : 'ready'}`} {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>}<button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button></div>;
+    return <div className="pad">{phase === 'playing' && <button className={`next ${rest > 0 ? 'resting' : 'ready'}`} {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>}{!custody && <button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>}</div>;
   }
   if (role === 'detective' && phase === 'playing') {
     return (
@@ -132,6 +156,7 @@ export function Hud() {
   const touch = useApp((s) => s.touch);
   const phase = useApp((s) => s.room!.phase);
   const role = useApp((s) => s.role.role);
+  const custody = useApp((s) => s.custody.state);
   const status = useApp((s) => s.room!.players.find((p) => p.id === s.seat?.playerId)?.status);
   const time = useApp((s) => s.timeLeft);
   const round = useApp((s) => s.room!.round!);
@@ -153,7 +178,7 @@ export function Hud() {
         <b>{phase === 'countdown' ? time : clock(time)}</b>
       </div>
       <div className="left">
-        {role === 'undercover' && <Errands />}
+        {role === 'undercover' && (custody ? <Caught /> : <Errands />)}
         {(role === 'detective' || role === 'spectator') && <Case />}
       </div>
       <Roster />

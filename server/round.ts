@@ -1,12 +1,14 @@
 import {
-  COUNTDOWN_SECONDS, DETECTIVE_SPEED, DT, GOOF_CLOSE, GOOF_COOLDOWN, GOOF_SECONDS, OBJECTIVES_PER_PLAYER, OUTFIT_COUNT, POINTS,
-  TAG_COOLDOWN, TAG_LENIENCY, TAG_RANGE, type Settings,
+  COUNTDOWN_SECONDS, DETECTIVE_SPEED, DOOR_RANGE, DT, GOOF_CLOSE, GOOF_COOLDOWN, GOOF_SECONDS, SPRINT_SECONDS, OBJECTIVES_PER_PLAYER, OUTFIT_COUNT, POINTS,
+  TAG_COOLDOWN, TAG_LENIENCY, TAG_RANGE, TOW_SECONDS, type Settings,
 } from '../shared/constants';
-import { Act, OBJECTIVE_KINDS } from '../shared/map';
-import { Press, type EndReason, type Objective, type PublicRound, type Reveal, type RevealPlayer, type RoundOutcome, type SelfState } from '../shared/protocol';
+import { Act } from '../shared/map';
+import { worldOf, type MapId } from '../shared/maps';
+import { Press, type EndReason, type Objective, type Prisoner, type PublicRound, type Reveal, type RevealPlayer, type RoundOutcome, type SelfState } from '../shared/protocol';
 import { makeBody, visibleAct } from '../shared/sim';
 import { encodeSnapshot, type EntityState } from '../shared/snapshot';
 import { Brain, Town } from '../shared/town';
+import type { World } from '../shared/world';
 
 interface Command {
   seq: number;
@@ -38,13 +40,25 @@ export interface Part {
   /** Seconds until they may goof off again. */
   rest: number;
   goofs: number;
-  goofPoints: number;
+  /** Points earned along the way, from goofing off and from rescues. */
+  bonus: number;
+  /** On maps with a jail, being caught means being locked up rather than being out. */
+  custody: null | 'tow' | 'jail';
+  /** Seconds until they slip away from the detective. */
+  slip: number;
+  timesCaught: number;
+  rescues: number;
+  /** Not connected at the moment. */
+  away: boolean;
 }
 
 const MAX_QUEUE = 6;
 const MAX_DEBT = 4;
 /** Ticks a character keeps walking when nothing arrives at all. */
 const MAX_SILENCE = 8;
+/** Prisoners follow in a line this far apart, and hurry to catch up at this speed. */
+const TOW_GAP = 0.95;
+const TOW_SPEED = 7;
 
 function shuffle<T>(list: T[]): T[] {
   for (let i = list.length - 1; i > 0; i--) {
@@ -57,7 +71,9 @@ function shuffle<T>(list: T[]): T[] {
 /** The rules and simulation of a single round. Knows nothing about sockets. */
 export class Round {
   phase: 'countdown' | 'playing' | 'reveal' = 'countdown';
+  readonly world: World;
   readonly town: Town;
+  private readonly map: MapId;
   readonly parts = new Map<string, Part>();
   readonly detective: Part;
   readonly outfit = Math.floor(Math.random() * OUTFIT_COUNT);
@@ -71,6 +87,11 @@ export class Round {
   /** Called when somebody goofs off, by choice (for points) or because they could not hold it in. */
   onGoof: (playerId: string, x: number, z: number, points: number) => void = () => {};
 
+  /** Called when prisoners are locked up or get away. `rescuer` is only for telling them privately. */
+  onCustody: (e: { type: 'jailed' | 'escape'; players: string[]; rescuer: string | null; points: number; x: number; z: number }) => void = () => {};
+  /** Where the detective has been lately, newest first. Prisoners walk in those footsteps. */
+  private trail: { x: number; z: number }[] = [];
+
   private phaseTicks: number;
   private readonly roundTicks: number;
   private readonly giggles: number;
@@ -83,24 +104,27 @@ export class Round {
     this.giggles = settings.giggles;
     this.phaseTicks = Math.round(countdown / DT);
     this.roundTicks = Math.round(settings.duration / DT);
+    this.map = settings.map;
+    this.world = worldOf(settings.map);
     const crowd = settings.npcCount + undercoverIds.length;
-    this.town = new Town(crowd);
+    this.town = new Town(this.world, crowd);
 
     // Which characters are people is drawn afresh each round, so ids carry no information.
     const entities = shuffle([...Array(crowd).keys()]);
     for (const playerId of undercoverIds) this.addPart(playerId, entities.pop()!, false);
 
-    this.town.bodies.push(makeBody(0, 5, -Math.PI / 2, DETECTIVE_SPEED));
+    this.town.bodies.push(makeBody(this.world.start.x, this.world.start.z, -Math.PI / 2, DETECTIVE_SPEED));
     this.detective = this.addPart(detectiveId, crowd, true);
   }
 
   private addPart(playerId: string, entity: number, detective: boolean): Part {
     const part: Part = {
       playerId, entity, detective, left: false, caughtAt: null,
-      objectives: detective ? [] : shuffle([...OBJECTIVE_KINDS]).slice(0, OBJECTIVES_PER_PLAYER).map((kind) => ({ kind, done: false })),
+      objectives: detective ? [] : shuffle([...this.world.errands]).slice(0, OBJECTIVES_PER_PLAYER).map((kind) => ({ kind, done: false })),
       queue: [], debt: 0, silent: 0, lastDir: 0, ack: 0, idleTicks: 0, closest: Infinity,
       // Staggered, so the first wave does not all crack up together.
-      giggle: this.giggles * (0.6 + Math.random() * 0.5), rest: 0, goofs: 0, goofPoints: 0,
+      giggle: this.giggles * (0.6 + Math.random() * 0.5), rest: 0, goofs: 0, bonus: 0,
+      custody: null, slip: 0, timesCaught: 0, rescues: 0, away: false,
     };
     this.town.brains[entity] = null;
     this.parts.set(playerId, part);
@@ -119,7 +143,7 @@ export class Round {
 
   input(playerId: string, seq: number, dir: number, press: Press) {
     const part = this.parts.get(playerId);
-    if (!part || part.left || part.caughtAt !== null || this.phase === 'reveal') return;
+    if (!part || part.left || (part.caughtAt !== null && !part.custody) || this.phase === 'reveal') return;
     if (seq <= part.ack || (part.queue.length && seq <= part.queue[part.queue.length - 1].seq)) return;
     part.silent = 0;
     if (part.debt > 0 && !press && !part.queue.length) {
@@ -137,6 +161,10 @@ export class Round {
     }
   }
 
+  private get prisoners(): Part[] {
+    return this.undercover.filter((p) => !p.left && p.custody);
+  }
+
   /** The detective accuses a character. Returns an error message if the attempt does not count. */
   tag(playerId: string, entity: number): { error: string } | { hit: boolean; caught: Part | null } {
     if (this.phase !== 'playing') return { error: 'The round is not running.' };
@@ -144,6 +172,7 @@ export class Round {
     if (this.cooldown > 0) return { error: 'Catch your breath first.' };
     const body = this.town.bodies[entity];
     if (!Number.isInteger(entity) || !body || entity === this.detective.entity || this.town.gone.has(entity)) return { error: 'Nobody there.' };
+    if (this.prisoners.some((p) => p.entity === entity)) return { error: 'You already have that one.' };
     if (this.cleared.includes(entity)) return { error: 'Already proven innocent.' };
     const me = this.town.bodies[this.detective.entity];
     if (Math.hypot(me.x - body.x, me.z - body.z) > TAG_RANGE + TAG_LENIENCY) return { error: 'Too far away. Get closer.' };
@@ -154,8 +183,17 @@ export class Round {
       caught.caughtAt = this.elapsed;
       caught.queue = [];
       this.catches++;
+      caught.timesCaught++;
       this.town.free(entity);
-      this.town.gone.add(entity);
+      if (this.world.jail) {
+        caught.custody = 'tow';
+        caught.slip = TOW_SECONDS;
+        body.goof = body.sprint = 0;
+        // Somebody who has lost their connection is led away like anybody else.
+        this.town.brains[entity] = null;
+      } else {
+        this.town.gone.add(entity);
+      }
       if (!this.remaining.length) this.finish('detective', 'all-caught');
       return { hit: true, caught };
     }
@@ -171,6 +209,7 @@ export class Round {
   /** Connection lost: the character carries on by itself so that nobody can tell. */
   autopilot(playerId: string) {
     const part = this.parts.get(playerId);
+    if (part) part.away = true;
     if (!part || part.detective || part.caughtAt !== null || this.phase === 'reveal') return;
     this.town.brains[part.entity] = new Brain(0.5 + Math.random() * 2);
   }
@@ -178,7 +217,8 @@ export class Round {
   /** Connection is back: hands the character over again. A new page counts inputs from 1. */
   takeControl(playerId: string) {
     const part = this.parts.get(playerId);
-    if (!part || part.left || part.caughtAt !== null) return;
+    if (!part || part.left || (part.caughtAt !== null && !part.custody)) return;
+    part.away = false;
     part.queue = [];
     part.debt = part.silent = part.lastDir = part.ack = 0;
     if (this.phase !== 'reveal') this.town.brains[part.entity] = null;
@@ -193,7 +233,12 @@ export class Round {
       this.finish('cancelled', 'detective-left');
       return;
     }
-    if (part.caughtAt !== null) return;
+    if (part.caughtAt !== null) {
+      // Nobody is left to break out, so the empty body goes too.
+      if (part.custody) this.town.gone.add(part.entity);
+      part.left = true;
+      return;
+    }
     this.autopilot(playerId);
     part.left = true;
     if (!this.remaining.length) {
@@ -209,7 +254,7 @@ export class Round {
     this.cooldown = Math.max(0, this.cooldown - DT);
 
     for (const part of this.parts.values()) {
-      if (part.left || part.caughtAt !== null || town.brains[part.entity]) continue;
+      if (part.left || (part.caughtAt !== null && part.custody !== 'jail') || town.brains[part.entity]) continue;
       // The detective waits, blindfolded, while the others get into character.
       if (part.detective && this.phase === 'countdown') {
         if (part.queue.length) part.ack = part.queue[part.queue.length - 1].seq;
@@ -234,6 +279,7 @@ export class Round {
       if (done) this.complete(part, done);
       if (!town.bodies[part.entity].moving) part.idleTicks++;
     }
+    if (this.world.jail) this.stepCustody();
     town.stepNpcs();
     town.separate();
 
@@ -259,6 +305,15 @@ export class Round {
   private tickle(part: Part, asked: boolean) {
     const b = this.town.bodies[part.entity];
     part.rest = Math.max(0, part.rest - DT);
+    if (part.custody) {
+      // Clowning about in jail is free, in both senses.
+      if (asked && part.rest <= 0 && b.goof <= 0) {
+        b.goof = GOOF_SECONDS;
+        b.h = Math.PI / 4;
+        part.rest = 3;
+      }
+      return;
+    }
     if (this.giggles) part.giggle -= DT;
     const forced = this.giggles > 0 && part.giggle <= 0;
     if (b.goof > 0 || b.daze > 0 || !(forced || (asked && part.rest <= 0))) return;
@@ -272,12 +327,100 @@ export class Round {
     const d = this.town.bodies[this.detective.entity];
     const points = forced ? 0 : Math.hypot(b.x - d.x, b.z - d.z) < GOOF_CLOSE ? POINTS.goofClose : POINTS.goof;
     if (!forced) part.goofs++;
-    part.goofPoints += points;
+    part.bonus += points;
     this.onGoof(part.playerId, b.x, b.z, points);
+  }
+
+  /** Leads prisoners along behind the detective, locks them up at the door, and lets them slip if it takes too long. */
+  private stepCustody() {
+    const { jail } = this.world;
+    if (!jail) return;
+    const d = this.town.bodies[this.detective.entity];
+    const last = this.trail[0];
+    if (!last || Math.hypot(d.x - last.x, d.z - last.z) > 0.12) {
+      this.trail.unshift({ x: d.x, z: d.z });
+      this.trail.length = Math.min(this.trail.length, 140);
+    }
+    const towed = this.prisoners.filter((p) => p.custody === 'tow').sort((a, b) => a.caughtAt! - b.caughtAt!);
+    if (!towed.length) return;
+
+    if (Math.hypot(d.x - jail.door.x, d.z - jail.door.z) < DOOR_RANGE) {
+      const taken = this.prisoners.filter((p) => p.custody === 'jail').length;
+      towed.forEach((p, i) => {
+        const spot = jail.cell[(taken + i) % jail.cell.length];
+        Object.assign(this.town.bodies[p.entity], { x: spot.x, z: spot.z, h: Math.PI / 4, moving: false });
+        p.custody = 'jail';
+        p.queue = [];
+        p.lastDir = p.debt = p.rest = 0;
+      });
+      this.onCustody({ type: 'jailed', players: towed.map((p) => p.playerId), rescuer: null, points: 0, x: jail.door.x, z: jail.door.z });
+      return;
+    }
+
+    towed.forEach((p, i) => {
+      const b = this.town.bodies[p.entity];
+      // Find the spot this far back along the detective's footsteps.
+      let left = (i + 1) * TOW_GAP;
+      let at = { x: d.x, z: d.z };
+      for (const f of this.trail) {
+        const step = Math.hypot(f.x - at.x, f.z - at.z);
+        if (step >= left) {
+          at = { x: at.x + ((f.x - at.x) * left) / step, z: at.z + ((f.z - at.z) * left) / step };
+          break;
+        }
+        left -= step;
+        at = f;
+      }
+      const dx = at.x - b.x;
+      const dz = at.z - b.z;
+      const dist = Math.hypot(dx, dz);
+      b.moving = dist > 0.03;
+      if (b.moving) {
+        const step = Math.min(dist, TOW_SPEED * DT);
+        b.x += (dx / dist) * step;
+        b.z += (dz / dist) * step;
+        b.h = Math.atan2(dz, dx);
+      }
+      p.slip -= DT;
+      if (p.slip <= 0) this.letGo([p], null);
+    });
+  }
+
+  /** Puts prisoners back among the crowd with a running start. */
+  private letGo(list: Part[], rescuer: Part | null) {
+    const { jail } = this.world;
+    list.forEach((p, i) => {
+      const b = this.town.bodies[p.entity];
+      if (p.custody === 'jail') {
+        const side = (i % 2 ? 1 : -1) * (0.5 + Math.floor(i / 2) * 0.8);
+        Object.assign(b, { x: jail!.door.x + side, z: jail!.door.z + 0.3 });
+      }
+      this.world.collide(b);
+      b.goof = 0;
+      b.sprint = SPRINT_SECONDS;
+      p.custody = p.caughtAt = null;
+      p.queue = [];
+      p.lastDir = p.debt = 0;
+      p.rest = 0;
+      p.giggle = Math.max(p.giggle, this.giggles * 0.6);
+      if (p.away) this.town.brains[p.entity] = new Brain(0);
+    });
+    const points = rescuer ? list.length * POINTS.rescue : 0;
+    if (rescuer) {
+      rescuer.rescues += list.length;
+      rescuer.bonus += points;
+    }
+    const at = this.town.bodies[list[0].entity];
+    this.onCustody({ type: 'escape', players: list.map((p) => p.playerId), rescuer: rescuer?.playerId ?? null, points, x: at.x, z: at.z });
   }
 
   private complete(part: Part, kind: string) {
     if (part.detective) return;
+    if (kind === this.world.jail?.kind) {
+      const inside = this.prisoners.filter((p) => p.custody === 'jail');
+      if (inside.length) this.letGo(inside, part);
+      return;
+    }
     const i = part.objectives.findIndex((o) => o.kind === kind && !o.done);
     if (i < 0) return;
     part.objectives[i].done = true;
@@ -294,14 +437,15 @@ export class Round {
   snapshot(): Uint8Array {
     const entities: EntityState[] = [];
     const survivors = this.phase === 'reveal' ? new Set(this.remaining.map((p) => p.entity)) : null;
+    const held = new Set(this.prisoners.map((p) => p.entity));
     const party = this.result?.outcome === 'undercover';
     this.town.bodies.forEach((b, id) => {
       if (this.town.gone.has(id) && this.phase !== 'reveal') return;
-      let act = visibleAct(b);
+      let act = visibleAct(this.world, b);
       // The unmasking: survivors dance, the crowd freezes or applauds.
       if (survivors) {
         if (survivors.has(id)) act = Act.Dance;
-        else if (this.town.gone.has(id)) act = Act.Startled;
+        else if (this.town.gone.has(id) || held.has(id)) act = Act.Startled;
         else if (id === this.detective.entity) act = party ? Act.Startled : Act.Dance;
         else if (act === Act.Walk || act === Act.Startled || act === Act.Goof || act === Act.Idle) act = id % 3 ? Act.Idle : Act.Cheer;
       }
@@ -317,14 +461,20 @@ export class Round {
 
   self(playerId: string): SelfState | null {
     const part = this.parts.get(playerId);
-    if (!part || part.left || part.caughtAt !== null || this.phase === 'reveal') return null;
+    if (!part || part.left || (part.caughtAt !== null && !part.custody) || this.phase === 'reveal') return null;
+    const towed = this.prisoners.filter((p) => p.custody === 'tow');
+    const slip = part.detective ? Math.min(...towed.map((p) => p.slip), Infinity) : part.custody === 'tow' ? part.slip : Infinity;
     const b = this.town.bodies[part.entity];
-    return [part.ack, b.x, b.z, b.h, b.stage, b.slot, b.t, b.armed ? 1 : 0, b.daze, b.goof, b.sprint, this.giggles && !part.detective ? Math.max(0, part.giggle) : -1, part.rest];
+    return [part.ack, b.x, b.z, b.h, b.stage, b.slot, b.t, b.armed ? 1 : 0, b.daze, b.goof, b.sprint, this.giggles && !part.detective ? Math.max(0, part.giggle) : -1, part.rest,
+      part.custody === 'jail' ? 2 : part.custody === 'tow' ? 1 : 0, Number.isFinite(slip) ? Math.max(0, slip) : 0];
   }
 
-  publicState(): PublicRound {
+  publicState(nameOf: (id: string) => string = String): PublicRound {
+    const prisoners: Prisoner[] = this.prisoners.map((p) => ({ entity: p.entity, name: nameOf(p.playerId), jailed: p.custody === 'jail' }));
     return {
       number: this.number,
+      map: this.map,
+      prisoners,
       outfit: this.outfit,
       detectiveId: this.detective.playerId,
       detectiveEntity: this.detective.entity,
@@ -343,7 +493,7 @@ export class Round {
     const players: RevealPlayer[] = under.map((p) => {
       const done = p.objectives.filter((o) => o.done).length;
       const survived = p.caughtAt === null && !p.left;
-      let points = done * POINTS.objective + p.goofPoints;
+      let points = done * POINTS.objective + p.bonus;
       if (done === p.objectives.length) points += POINTS.allObjectives;
       if (survived && outcome === 'undercover') points += POINTS.survived;
       return {
@@ -381,6 +531,10 @@ export class Round {
     if (nerves && nerves.closest < TAG_RANGE) give(nerves, 'Nerves of steel', `The detective came within ${nerves.closest.toFixed(1)} m and walked on by.`);
     const clown = [...under].sort((a, b) => b.goofs - a.goofs)[0];
     if (clown && clown.goofs >= 3) give(clown, 'Class clown', `Goofed off ${clown.goofs} times on purpose.`);
+    const hero = [...under].sort((a, b) => b.rescues - a.rescues)[0];
+    if (hero?.rescues) give(hero, 'Jailbreaker', `Let ${hero.rescues} ${hero.rescues === 1 ? 'friend' : 'friends'} out of ${this.world.jail!.name}.`);
+    const regular = [...under].sort((a, b) => b.timesCaught - a.timesCaught)[0];
+    if (regular?.timesCaught > 1) give(regular, 'Repeat offender', `Caught ${regular.timesCaught} times in one round.`);
     for (const p of under) if (doneCount(p) === p.objectives.length) give(p, 'Method actor', 'Finished every errand on the list.');
     if (caught.length > 1 || (caught.length && survivors.length)) give(caught[0], 'First to crack', `Cover blown after ${Math.round(caught[0].caughtAt!)} seconds.`);
     const total = Math.max(1, this.tick);

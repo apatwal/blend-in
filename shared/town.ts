@@ -1,7 +1,7 @@
 import { BODY_RADIUS, DT, INTERACT_RANGE } from './constants';
-import { KIND_LIST, kindInfo, SLOTS, type Kind } from './map';
-import { findPath, randomPoint, type Point } from './nav';
-import { begin, clearLine, collide, DIR_ANGLE, findSlot, makeBody, release, Stage, stepBody, type Body, type Dir } from './sim';
+import { kindInfo, type Kind } from './map';
+import { begin, DIR_ANGLE, makeBody, release, Stage, stepBody, type Body, type Dir } from './sim';
+import type { Point, World } from './world';
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
@@ -25,7 +25,7 @@ export class Brain {
       this.rest(rand(0.4, 2));
       return { dir: 0, interact: false };
     }
-    if (b.stage !== Stage.Free) return { dir: this.busy(b), interact: false };
+    if (b.stage !== Stage.Free) return { dir: this.busy(b, town), interact: false };
     if (this.mode === 'busy') {
       if (this.dir) {
         // Got up by pressing a direction: keep holding it for a moment.
@@ -64,12 +64,12 @@ export class Brain {
     this.wantsE = false;
   }
 
-  private busy(b: Body): Dir {
+  private busy(b: Body, town: Town): Dir {
     if (this.mode !== 'busy') {
       this.mode = 'busy';
       this.path = [];
       this.wantsE = false;
-      const k = b.slot >= 0 ? kindInfo(SLOTS[b.slot].kind) : null;
+      const k = b.slot >= 0 ? kindInfo(town.world.slots[b.slot].kind) : null;
       if (k?.seated) this.timer = Math.random() < 0.4 ? rand(5.2, 8) : rand(6, 19);
       else this.timer = Math.random() < 0.07 ? rand(0.8, 2.5) : Infinity;
     }
@@ -81,12 +81,13 @@ export class Brain {
   }
 
   private decide(b: Body, town: Town) {
+    const { world } = town;
     const r = Math.random();
     let target: Point | null = null;
     this.goal = -1;
     if (r < 0.62) {
-      const kind: Kind = pick(KIND_LIST);
-      const free = SLOTS.filter((s) => s.kind === kind && !town.taken(s.id));
+      const kind: Kind = pick(world.kinds);
+      const free = world.slots.filter((s) => s.kind === kind && !town.taken(s.id));
       if (free.length) {
         const s = pick(free);
         this.goal = s.id;
@@ -96,16 +97,16 @@ export class Brain {
           const a = rand(0, Math.PI * 2);
           const d = rand(0.1, INTERACT_RANGE - 0.5);
           const p = { x: s.x + Math.cos(a) * d, z: s.z + Math.sin(a) * d };
-          if (clearLine(p.x, p.z, s.x, s.z)) {
+          if (world.clearLine(p.x, p.z, s.x, s.z)) {
             target = p;
             break;
           }
         }
       }
     } else if (r < 0.88) {
-      target = randomPoint();
+      target = world.nav.randomPoint();
       // Mostly short strolls.
-      for (let i = 0; i < 4 && Math.hypot(target.x - b.x, target.z - b.z) > 14; i++) target = randomPoint();
+      for (let i = 0; i < 4 && Math.hypot(target.x - b.x, target.z - b.z) > 14; i++) target = world.nav.randomPoint();
     }
     if (!target) {
       this.mode = 'fidget';
@@ -113,7 +114,7 @@ export class Brain {
       this.timer = rand(0.15, 1.1);
       return;
     }
-    this.path = findPath(b.x, b.z, target.x, target.z);
+    this.path = world.nav.findPath(b.x, b.z, target.x, target.z);
     this.stuck = 0;
     this.dir = 0;
     if (this.path.length) this.mode = 'walk';
@@ -174,12 +175,13 @@ export class Town {
   brains: (Brain | null)[] = [];
   /** Bodies no longer in play. */
   gone = new Set<number>();
-  private owner = new Int16Array(SLOTS.length).fill(-1);
+  private readonly owner: Int16Array;
 
-  constructor(count: number) {
+  constructor(readonly world: World, count: number) {
+    this.owner = new Int16Array(world.slots.length).fill(-1);
     for (let i = 0; i < count; i++) {
-      let p = randomPoint();
-      for (let tries = 0; tries < 20 && this.bodies.some((b) => Math.hypot(b.x - p.x, b.z - p.z) < 1.2); tries++) p = randomPoint();
+      let p = world.nav.randomPoint();
+      for (let tries = 0; tries < 20 && this.bodies.some((b) => Math.hypot(b.x - p.x, b.z - p.z) < 1.2); tries++) p = world.nav.randomPoint();
       this.bodies.push(makeBody(p.x, p.z, DIR_ANGLE[1 + Math.floor(Math.random() * 8)]));
       this.brains.push(new Brain());
     }
@@ -194,7 +196,7 @@ export class Town {
       this.free(i);
       return;
     }
-    const s = findSlot(b.x, b.z, this.taken);
+    const s = this.world.findSlot(b.x, b.z, this.taken);
     if (!s) return;
     this.owner[s.id] = i;
     begin(b, s.id);
@@ -204,7 +206,7 @@ export class Town {
   free(i: number) {
     const b = this.bodies[i];
     const { slot } = b;
-    release(b);
+    release(this.world, b);
     if (slot >= 0) this.owner[slot] = -1;
   }
 
@@ -213,9 +215,9 @@ export class Town {
     const b = this.bodies[i];
     if (interact) this.interact(i);
     const { slot } = b;
-    const done = stepBody(b, dir);
+    const done = stepBody(this.world, b, dir);
     if (slot >= 0 && b.slot < 0) this.owner[slot] = -1;
-    return done ? SLOTS[slot].kind : null;
+    return done ? this.world.slots[slot].kind : null;
   }
 
   stepNpcs() {
@@ -251,7 +253,7 @@ export class Town {
         a.z += (nz + nx * 0.7) * amount;
         pushed = true;
       }
-      if (pushed) collide(a);
+      if (pushed) this.world.collide(a);
     }
   }
 }

@@ -4,6 +4,7 @@ import {
   DEFAULT_SETTINGS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY,
   type SettingLimits, type Settings,
 } from '../shared/constants';
+import { WORLDS } from '../shared/maps';
 import { Press } from '../shared/protocol';
 import type {
   ClientToServer, GameEvent, Phase, PrivateRole, PublicPlayer, Result, Reveal, RoomState, Seat, ServerToClient,
@@ -141,13 +142,17 @@ export class Room {
   }
 
   private readonly names = new Map<string, string>();
+  private readonly nameOf = (id: string) => this.players.find((p) => p.id === id)?.name ?? this.names.get(id) ?? 'Someone';
+  /** Something public changed during a tick and has not been sent out yet. */
+  private stale = false;
 
   private dropFromRound(player: Player) {
     const round = this.round;
     const part = round?.parts.get(player.id);
-    if (!round || !part || part.left || part.caughtAt !== null || round.phase === 'reveal') return;
+    if (!round || !part || part.left || (part.caughtAt !== null && !part.custody) || round.phase === 'reveal') return;
+    const prisoner = part.custody !== null;
     round.abandon(player.id);
-    this.event({ type: 'notice', text: part.detective ? 'The detective left the round.' : `${player.name} left. Their character is now a genuine NPC.` });
+    this.event({ type: 'notice', text: part.detective ? 'The detective left the round.' : prisoner ? `${player.name} left.` : `${player.name} left. Their character is now a genuine NPC.` });
     this.settleRound();
   }
 
@@ -173,6 +178,7 @@ export class Room {
   }
 
   private updateSettings(patch: Partial<Settings>) {
+    if (typeof patch?.map === 'string' && Object.hasOwn(WORLDS, patch.map)) this.settings.map = patch.map;
     for (const key of ['duration', 'npcCount', 'guesses', 'giggles'] as const) {
       const v: unknown = patch?.[key];
       if (typeof v !== 'number' || !Number.isFinite(v)) continue;
@@ -201,6 +207,14 @@ export class Room {
     round.onGoof = (id, x, z, points) => {
       this.event({ type: 'goof', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
       this.players.find((p) => p.id === id)?.socket?.emit('goofed', points);
+    };
+    round.onCustody = ({ type, players, rescuer, points, x, z }) => {
+      const names = players.map(this.nameOf);
+      if (type === 'jailed') this.event({ type, names });
+      // Who did the rescuing is between them and their conscience.
+      else this.event({ type, names, rescued: rescuer !== null, x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
+      if (rescuer) this.players.find((p) => p.id === rescuer)?.socket?.emit('rescued', points);
+      this.stale = true;
     };
     this.round = round;
     this.lastReveal = null;
@@ -251,7 +265,7 @@ export class Room {
   private settleRound() {
     const round = this.round;
     if (!round?.result || this.lastReveal) return;
-    this.lastReveal = round.reveal((id) => this.players.find((p) => p.id === id)?.name ?? this.names.get(id) ?? 'Someone');
+    this.lastReveal = round.reveal(this.nameOf);
     for (const r of this.lastReveal.players) {
       const p = this.players.find((x) => x.id === r.id);
       if (p) p.score += r.points;
@@ -264,7 +278,8 @@ export class Room {
     if (!round) return;
     const before = round.phase;
     round.step();
-    if (round.phase !== before) {
+    if (round.phase !== before || this.stale) {
+      this.stale = false;
       this.settleRound();
       this.broadcast();
     }
@@ -299,7 +314,7 @@ export class Room {
   private sendRole(player: Player) {
     const part = this.round?.parts.get(player.id);
     let role: PrivateRole = { role: 'spectator', entity: null, objectives: [] };
-    if (part && !part.left && part.caughtAt === null) {
+    if (part && !part.left && (part.caughtAt === null || part.custody)) {
       role = { role: part.detective ? 'detective' : 'undercover', entity: part.entity, objectives: part.objectives };
     } else if (part?.caughtAt != null) {
       role.objectives = part.objectives;
@@ -312,6 +327,7 @@ export class Room {
     const part = this.round.parts.get(p.id);
     if (!part || part.left) return 'spectating';
     if (part.detective) return 'detective';
+    if (part.custody) return part.custody === 'tow' ? 'towed' : 'jailed';
     return part.caughtAt === null ? 'undercover' : 'caught';
   }
 
@@ -327,7 +343,7 @@ export class Room {
         id: p.id, name: p.name, connected: !!p.socket, ready: p.ready, score: p.score,
         detectiveCount: p.detectiveCount, status: this.status(p),
       })),
-      round: this.round?.publicState() ?? null,
+      round: this.round?.publicState(this.nameOf) ?? null,
     };
     for (const p of this.players) p.socket?.emit('room', state);
   }

@@ -1,6 +1,10 @@
 import * as THREE from 'three';
-import { HALF, PROPS, type Prop } from '../../shared/map';
+import type { Prop } from '../../shared/map';
+import { WORLDS } from '../../shared/maps';
 import { Kit } from './kit';
+import { lettering, Scenery } from './scenery';
+
+const HALF = WORLDS.square.half;
 
 const C = {
   stone: '#d9c7a8', stoneDark: '#c4ae8c', stoneLight: '#e6d8bd', grout: '#b89f7c',
@@ -24,27 +28,6 @@ const BUILDINGS: Partial<Record<Prop['type'], Look>> = {
   grocer: { wall: '#b9cf8c', trim: '#fff7e0', roof: '#7b5a3a', awning: ['#1f8a7d', '#fff7e0'], height: 4.4, style: 'gable', sign: 'Good Pears', signBg: '#1a5f57' },
   cinema: { wall: '#9a7bb0', trim: '#ffe9c4', roof: '#54406a', awning: ['#54406a', '#ffb52e'], height: 6, style: 'flat', sign: 'The Matinee', signBg: '#3b2b4d' },
 };
-
-function signTexture(text: string, bg: string): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 96;
-  const g = c.getContext('2d')!;
-  g.fillStyle = bg;
-  g.fillRect(0, 0, 512, 96);
-  g.strokeStyle = 'rgba(255,240,210,.65)';
-  g.lineWidth = 4;
-  g.strokeRect(9, 9, 494, 78);
-  g.fillStyle = '#fff0d2';
-  g.font = '56px "Bagel Fat One", sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText(text, 256, 51);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
 
 const jitter = (color: string, amount: number) => {
   const c = new THREE.Color(color);
@@ -162,7 +145,7 @@ function building(k: Kit, glow: Kit, signs: THREE.Object3D, p: Prop, look: Look)
       }
     }
   }
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.675), new THREE.MeshBasicMaterial({ map: signTexture(look.sign, look.signBg) }));
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.675), new THREE.MeshBasicMaterial({ map: lettering(look.sign, look.signBg) }));
   sign.position.set(p.x + Math.sin(turn) * (f + 0.17), 2.96, p.z + Math.cos(turn) * (f + 0.17));
   sign.rotation.y = turn;
   k.box(3.76, 0.82, 0.12, look.trim, 0, 2.55, f + 0.05);
@@ -355,89 +338,60 @@ function prop(k: Kit, glow: Kit, p: Prop, i: number) {
   }
 }
 
-/** Colours at four o'clock and at nightfall. */
-const DAY = { sky: '#9ad4cf', sun: '#fff0d0', sunPower: 3.1, hemiSky: '#dff3f0', hemiGround: '#d8a878', hemi: 1.12 };
-const DUSK = { sky: '#4a3a66', sun: '#ff9d63', sunPower: 1.55, hemiSky: '#9a8fd0', hemiGround: '#a4627a', hemi: 1.25 };
-const mix = (a: string, b: string, t: number, out: THREE.Color) => out.set(a).lerp(new THREE.Color(b), t);
-
-export class Townscape {
-  private readonly glow: THREE.MeshLambertMaterial;
-  private readonly sun = new THREE.DirectionalLight();
-  private readonly hemi = new THREE.HemisphereLight();
-  private readonly lamps: THREE.PointLight[] = [];
+export class SquareScenery extends Scenery {
   private readonly hands: THREE.Object3D[] = [];
   private readonly drops: THREE.InstancedMesh;
   private readonly ducks: THREE.Object3D[] = [];
   private readonly notes: THREE.Object3D[] = [];
-  private readonly pool: THREE.Mesh;
   private readonly o = new THREE.Object3D();
-  private dusk = -1;
-  private readonly sky = new THREE.Color();
 
-  constructor(private readonly scene: THREE.Scene) {
+  constructor(scene: THREE.Scene) {
+    super(scene, WORLDS.square, [[-7.5, -5], [7.5, -5.5], [-7.5, 10.5], [11, 9]]);
     const k = new Kit();
     const glow = new Kit();
     const signs = new THREE.Group();
     ground(k);
-    PROPS.forEach((p, i) => {
+    this.world.props.forEach((p, i) => {
       const look = BUILDINGS[p.type];
       if (look) building(k, glow, signs, p, look);
       else prop(k, glow, p, i);
     });
     this.bunting(k);
-
-    const town = new THREE.Mesh(k.build(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide, shadowSide: THREE.BackSide }));
-    town.castShadow = town.receiveShadow = true;
-    this.glow = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: '#ffb347' });
-    scene.add(town, new THREE.Mesh(glow.build(), this.glow), signs);
-
-    this.sun.position.set(14, 26, 20);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.03;
-    Object.assign(this.sun.shadow.camera, { left: -32, right: 32, top: 30, bottom: -30, near: 1, far: 80 });
-    scene.add(this.sun, this.hemi);
-    for (const [x, z] of [[-7.5, -5], [7.5, -5.5], [-7.5, 10.5], [11, 9]]) {
-      const l = new THREE.PointLight('#ffb866', 0, 15, 1.4);
-      l.position.set(x, 3.6, z);
-      this.lamps.push(l);
-      scene.add(l);
-    }
+    this.build(k, glow);
+    this.group.add(signs);
 
     // Water
     const water = new THREE.MeshLambertMaterial({ color: C.water, flatShading: true, emissive: '#1d5560', emissiveIntensity: 0.35 });
-    this.pool = new THREE.Mesh(new THREE.CircleGeometry(3.05, 24).rotateX(-Math.PI / 2), water);
-    this.pool.position.set(13.5, 0.24, 14);
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(3.05, 24).rotateX(-Math.PI / 2), water);
+    pool.position.set(13.5, 0.24, 14);
     const basin = new THREE.Mesh(new THREE.CircleGeometry(2.14, 16).rotateX(-Math.PI / 2), water);
     basin.position.y = 0.77;
     const bowl = new THREE.Mesh(new THREE.CircleGeometry(1.04, 12).rotateX(-Math.PI / 2), water);
     bowl.position.y = 2.08;
-    scene.add(this.pool, basin, bowl);
+    this.group.add(pool, basin, bowl);
     this.drops = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.075, 0), new THREE.MeshLambertMaterial({ color: '#dff7f5', emissive: '#5fb7bf', emissiveIntensity: 0.4 }), 84);
     this.drops.frustumCulled = false;
-    scene.add(this.drops);
+    this.group.add(this.drops);
 
     // Ducks
     const duck = new Kit()
       .ball(0.24, '#fff6df', 0, 0.12, 0, [0.8, 0.7, 1.15]).ball(0.14, '#fff6df', 0, 0.36, 0.2)
       .box(0.1, 0.05, 0.14, '#ff9b38', 0, 0.32, 0.36).ball(0.12, '#fff6df', 0, 0.2, -0.28, [0.7, 0.7, 1]).build();
-    const duckMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     for (let i = 0; i < 5; i++) {
-      const d = new THREE.Mesh(duck, duckMat);
+      const d = new THREE.Mesh(duck, this.plain);
       d.scale.setScalar(i ? (i > 2 ? 0.7 : 1) : 1.15);
       d.castShadow = true;
       this.ducks.push(d);
-      scene.add(d);
+      this.group.add(d);
     }
 
     // Notes floating out of the gramophone
     const note = new Kit().ball(0.09, '#3b2b4d', 0, 0, 0, [1.2, 0.9, 0.8]).box(0.03, 0.34, 0.03, '#3b2b4d', 0.09, 0, 0).box(0.13, 0.05, 0.03, '#3b2b4d', 0.15, 0.3, 0).build();
     for (let i = 0; i < 4; i++) {
-      const n = new THREE.Mesh(note, duckMat);
+      const n = new THREE.Mesh(note, this.plain);
       n.rotation.y = Math.PI / 4;
       this.notes.push(n);
-      scene.add(n);
+      this.group.add(n);
     }
 
     // The tower clock shows how much of the round is left.
@@ -451,11 +405,10 @@ export class Townscape {
       g.rotation.y = r;
       const h = new THREE.Mesh(hand, new THREE.MeshBasicMaterial({ color: '#c33d25' }));
       h.position.z = 0.16;
-      g.add(new THREE.Mesh(faceGeo, duckMat), h);
+      g.add(new THREE.Mesh(faceGeo, this.plain), h);
       this.hands.push(h);
-      scene.add(g);
+      this.group.add(g);
     }
-    this.setDusk(0.15);
   }
 
   private bunting(k: Kit) {
@@ -478,22 +431,6 @@ export class Townscape {
     string(-7.5, -5, -7.5, -17, 3.1, 4.2);
     string(7.5, -5.5, 11, -13);
     string(-13.2, -4.4, -7.5, -5);
-  }
-
-  /** 0 is afternoon, 1 is nightfall with the lamps on. */
-  setDusk(d: number) {
-    if (Math.abs(d - this.dusk) < 0.002) return;
-    this.dusk = d;
-    this.scene.background = mix(DAY.sky, DUSK.sky, d, this.sky);
-    mix(DAY.sun, DUSK.sun, d, this.sun.color);
-    this.sun.intensity = DAY.sunPower + (DUSK.sunPower - DAY.sunPower) * d;
-    mix(DAY.hemiSky, DUSK.hemiSky, d, this.hemi.color);
-    mix(DAY.hemiGround, DUSK.hemiGround, d, this.hemi.groundColor);
-    this.hemi.intensity = DAY.hemi + (DUSK.hemi - DAY.hemi) * d;
-    this.sun.position.set(14 + d * 12, 26 - d * 8, 20 - d * 4);
-    const lit = Math.max(0, Math.min(1, (d - 0.3) / 0.45));
-    this.glow.emissiveIntensity = 0.08 + lit * 0.85;
-    for (const l of this.lamps) l.intensity = lit * 26;
   }
 
   /** `left` is the fraction of the round remaining. */

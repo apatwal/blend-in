@@ -25,9 +25,9 @@ describe('rooms', () => {
     await until(() => host.room.players.every((p) => p.ready || p.id === host.room.hostId), 'ready');
     expect(await a.start()).toMatchObject({ ok: false });
     a.sock.emit('settings', { guesses: 1 });
-    host.sock.emit('settings', { guesses: 99, npcCount: 47, duration: NaN });
+    host.sock.emit('settings', { map: 'nowhere' as never, guesses: 99, npcCount: 47, duration: NaN });
     await until(() => host.room.settings.guesses === 10, 'settings');
-    expect(host.room.settings).toEqual({ guesses: 10, npcCount: 45, duration: 180, giggles: 45 });
+    expect(host.room.settings).toEqual({ map: 'square', guesses: 10, npcCount: 45, duration: 180, giggles: 45 });
     expect(await host.start()).toEqual({ ok: true });
   });
 

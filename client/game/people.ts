@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WALK_SPEED } from '../../shared/constants';
 import { Act } from '../../shared/map';
+import type { MapId } from '../../shared/maps';
 import type { EntityState } from '../../shared/snapshot';
 import { Kit } from './kit';
 
@@ -17,6 +18,36 @@ const OUTFITS: Outfit[] = [
 const SKIN = '#f1bd92';
 
 interface Look { torso: Kit; head: Kit; arm: Kit; leg: Kit }
+
+/** What everyone wears to school, again one per round. School colours first. */
+const HOODIES: Outfit[] = [
+  { coat: '#e3b23c', trim: '#fff3d2', hat: '#3a2a22', band: '#26231f', legs: '#2f3338', shoes: '#f3efe2' },
+  { coat: '#3a3a40', trim: '#e3b23c', hat: '#6b4329', band: '#e3b23c', legs: '#4a607a', shoes: '#f3efe2' },
+  { coat: '#d9604a', trim: '#ffe9d4', hat: '#2c2320', band: '#3f7cac', legs: '#3f536b', shoes: '#f7f2e4' },
+  { coat: '#4f8fc0', trim: '#eaf5fa', hat: '#7a4a26', band: '#e3b23c', legs: '#39404a', shoes: '#fff4dc' },
+  { coat: '#64a36f', trim: '#f2f7e2', hat: '#33241f', band: '#d9604a', legs: '#51607a', shoes: '#fbf4e2' },
+  { coat: '#9a78bd', trim: '#fbeefc', hat: '#4b2f20', band: '#3b8f8a', legs: '#363d4c', shoes: '#f6f0e2' },
+];
+
+function student(o: Outfit): Look {
+  const torso = new Kit()
+    .cyl(0.31, 0.22, 0.62, 8, o.coat, 0, -0.04, 0)
+    .cyl(0.32, 0.315, 0.09, 8, o.trim, 0, -0.06, 0)
+    .cyl(0.27, 0.2, 0.17, 8, o.coat, 0, 0.5, -0.03)
+    .box(0.32, 0.17, 0.06, o.trim, 0, 0.08, 0.27, [-0.12, 0, 0])
+    .box(0.025, 0.2, 0.03, o.trim, -0.06, 0.34, 0.235, [-0.12, 0, 0]).box(0.025, 0.2, 0.03, o.trim, 0.06, 0.34, 0.235, [-0.12, 0, 0])
+    // Backpack, with straps
+    .box(0.42, 0.5, 0.2, o.band, 0, 0.06, -0.33).box(0.3, 0.2, 0.08, o.trim, 0, 0.1, -0.45).box(0.36, 0.09, 0.18, o.trim, 0, 0.55, -0.32)
+    .box(0.06, 0.44, 0.05, o.band, -0.17, 0.14, 0.23, [-0.16, 0, 0]).box(0.06, 0.44, 0.05, o.band, 0.17, 0.14, 0.23, [-0.16, 0, 0]);
+  const head = new Kit()
+    .ball(0.27, SKIN, 0, 0.24, 0, [1, 1.02, 0.96])
+    .ball(0.05, '#e39a72', 0, 0.2, 0.27, 1, 0)
+    .ball(0.036, '#2a1f28', -0.1, 0.27, 0.235, [1, 1.35, 0.7]).ball(0.036, '#2a1f28', 0.1, 0.27, 0.235, [1, 1.35, 0.7])
+    .ball(0.045, '#eda184', -0.17, 0.17, 0.19, [1, 0.7, 0.6], 0).ball(0.045, '#eda184', 0.17, 0.17, 0.19, [1, 0.7, 0.6], 0)
+    // Mop of hair
+    .ball(0.31, o.hat, 0, 0.33, -0.06, [1.02, 0.9, 0.98]).ball(0.15, o.hat, -0.12, 0.5, 0.12, [1.2, 0.7, 1]).ball(0.14, o.hat, 0.11, 0.5, 0.13, [1.2, 0.75, 1]).ball(0.11, o.hat, 0.02, 0.6, -0.02);
+  return { torso, head, arm: arm(o.coat, o.trim, SKIN), leg: leg(o.legs, o.shoes) };
+}
 
 function townsfolk(o: Outfit): Look {
   const torso = new Kit()
@@ -216,7 +247,7 @@ export class People {
   private readonly material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   private readonly persons = new Map<number, Person>();
   private readonly target = new Float32Array(JOINTS);
-  private outfit = -1;
+  private outfit = '';
   private frame = 0;
   /** Fires on each footfall of the followed character. */
   onStep: (id: number) => void = () => {};
@@ -233,13 +264,13 @@ export class People {
     };
     this.parts = { torso: make(), head: make(), armL: make(), armR: make(), legL: make(), legR: make(), cup: make(new Kit().cyl(0.06, 0.08, 0.13, 7, '#fff6df').build()), face: make(silly()) };
     scene.add(this.group);
-    this.setOutfit(0);
+    this.setOutfit(0, 'square');
   }
 
-  setOutfit(n: number) {
-    if (n === this.outfit) return;
-    this.outfit = n;
-    const look = this.isDetective ? detective() : townsfolk(OUTFITS[n % OUTFITS.length]);
+  setOutfit(n: number, map: MapId) {
+    if (`${map}${n}` === this.outfit) return;
+    this.outfit = `${map}${n}`;
+    const look = this.isDetective ? detective() : map === 'school' ? student(HOODIES[n % HOODIES.length]) : townsfolk(OUTFITS[n % OUTFITS.length]);
     const a = look.arm.build();
     const l = look.leg.build();
     const set = (m: THREE.InstancedMesh, g: THREE.BufferGeometry) => {

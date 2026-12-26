@@ -1,0 +1,86 @@
+import { World } from '../world';
+import { EAST, NORTH, Plan, WEST } from './plan';
+
+const HALF = 22;
+const p = new Plan();
+
+// --- Buildings: along the two far edges, so they never hide anybody from the camera. ---
+p.box('tower', -19.5, -19.5, 5, 5);
+p.box('cafe', -11, -19.5, 10, 5);
+p.box('books', -1, -19.5, 8, 5);
+p.box('florist', 7.5, -19.5, 7, 5);
+p.box('toys', 16.5, -19.5, 8, 5);
+p.box('postoffice', -19.5, -11, 5, 8, 1);
+p.box('grocer', -19.5, -1, 5, 8, 1);
+p.box('cinema', -19.5, 9, 5, 8, 1);
+p.slot('order', -13.4, -16.3, NORTH);
+p.slot('order', -11.9, -16.3, NORTH);
+for (const x of [-2.9, 0.9, 14.6, 18.4]) p.slot('window', x, -16.3, NORTH);
+for (const z of [6.8, 11.2]) p.slot('window', -16.3, z, WEST);
+
+// --- Café terrace ---
+p.table('cafeTable', 'coffee', -14, -12.4);
+p.table('cafeTable', 'coffee', -9.8, -12.4);
+p.table('cafeTable', 'coffee', -5.6, -12.4);
+
+// --- Shopfronts ---
+for (const z of [-13.4, -8.6]) {
+  p.round('postbox', -16.3, z, 0.4);
+  p.slot('post', -15.3, z, WEST);
+}
+p.box('fruit', -15.8, -1, 1.2, 4.4, 1);
+for (const z of [-2.4, -1, 0.4]) p.slot('fruit', -14.7, z, WEST);
+p.box('flowers', 7.5, -14.2, 2.8, 1.1);
+for (const x of [6.8, 8.2]) p.slot('flowers', x, -13.2, NORTH);
+
+// --- Plaza ---
+p.round('fountain', 0, 0, 2.5);
+p.ring('coin', 0, 0, 3.2, [20, 75, 130, 195, 250, 320]);
+p.bench(-4.5, -8, 0);
+p.bench(4.5, -8, 0);
+p.bench(-8.5, 1.5, 1);
+p.bench(8.5, -2, 3);
+p.box('notice', -6, 7, 2.6, 0.4);
+for (const x of [-6.7, -5.3]) p.slot('notice', x, 7.95, NORTH);
+p.round('gramophone', 14, -8, 0.9);
+p.ring('dance', 14, -8, 2.3, [10, 70, 130, 190, 250, 310]);
+for (const z of [-3, 0.5]) {
+  p.round('telescope', 20.95, z, 0.35);
+  p.slot('telescope', 20.05, z, EAST);
+}
+p.round('tap', 3.4, 9, 0.35);
+p.slot('drink', 2.5, 9, EAST);
+p.slot('drink', 3.4, 9.9, NORTH);
+p.box('icecream', -12.5, 6, 2, 1.1);
+for (const x of [-13.1, -11.9]) p.slot('icecream', x, 7.05, NORTH);
+
+// --- Garden and chess corner ---
+for (const z of [13.2, 17.8]) {
+  p.box('tulips', -2, z, 4.4, 1.4);
+  p.slot('tulips', -3.2, z + 1.2, NORTH);
+  p.slot('tulips', -0.8, z + 1.2, NORTH);
+}
+p.table('chessTable', 'chess', -11, 13);
+p.table('chessTable', 'chess', -11, 17.4);
+
+// --- Park ---
+p.round('pond', 13.5, 14, 3.4);
+p.ring('ducks', 13.5, 14, 4.1, [30, 100, 160, 215, 300]);
+p.bench(7.2, 14, 1);
+p.bench(14.5, 7.8, 0);
+p.bench(20.2, 15, 3);
+for (const [x, z] of [[6.8, 8.2], [8.2, 19.6], [19.4, 20], [19.8, 8.6], [-16, 19.5], [-6.3, 20.2], [-15.6, 14.8]]) {
+  p.round('tree', x, z, 0.4);
+}
+
+// --- Street furniture. Planters stand flush with the walls: a gap narrower than a person is a trap. ---
+for (const [x, z] of [[-7.5, -5], [7.5, -5.5], [-7.5, 10.5], [5, 5], [11, -13], [-13.2, -4.4], [3.6, 16.5], [17.2, 4.6]]) {
+  p.round('lamp', x, z, 0.2);
+}
+for (const [x, z] of [[2.5, -16.4], [-16.4, 3.8], [12, -16.4], [-16.4, -6]]) p.box('planter', x, z, 1.2, 1.2);
+for (let v = -18; v <= 20; v += 4) {
+  if (v < 20) p.box('hedge', v + 2, HALF - 0.3, 3.7, 0.8);
+  if (v > -18) p.box('hedge', HALF - 0.3, v, 0.8, 3.7);
+}
+
+export const square = new World('square', 'Town Square', HALF, p, { x: 0, z: 5 });

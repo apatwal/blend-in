@@ -7,7 +7,7 @@ import { Round } from '../server/round';
 
 /** Connects the client's prediction to the real round logic through a pretend network. */
 function play(delay: number, jitter: number, seconds = 25) {
-  const round = new Round(1, { duration: 600, npcCount: 50, guesses: 5, giggles: 0 }, 'det', ['a', 'b'], 0.1);
+  const round = new Round(1, { map: 'square', duration: 600, npcCount: 50, guesses: 5, giggles: 0 }, 'det', ['a', 'b'], 0.1);
   while (round.phase === 'countdown') round.step();
   const entity = round.parts.get('a')!.entity;
   Object.assign(round.town.bodies[entity], { x: 0, z: 5 });

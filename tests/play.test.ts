@@ -28,7 +28,7 @@ describe('a round over the network', () => {
       }
     }
     expect(Object.keys(det.room.players[0]).sort()).toEqual(['connected', 'detectiveCount', 'id', 'name', 'ready', 'score', 'status']);
-    expect(Object.keys(det.room.round!).sort()).toEqual(['cleared', 'detectiveEntity', 'detectiveId', 'guessesLeft', 'number', 'outfit', 'undercoverLeft']);
+    expect(Object.keys(det.room.round!).sort()).toEqual(['cleared', 'detectiveEntity', 'detectiveId', 'guessesLeft', 'map', 'number', 'outfit', 'prisoners', 'undercoverLeft']);
   });
 
   it('plays to a detective win, then replays with a new detective and running scores', async () => {

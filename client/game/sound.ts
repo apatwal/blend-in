@@ -109,6 +109,10 @@ class Sound {
     [0, 0.26].forEach((at) => { this.tone(190, at, 0.24, alert ? 0.5 : 0.28, 'square', 2.6); this.tone(380, at + 0.05, 0.2, alert ? 0.3 : 0.16, 'triangle', 0.5); });
     if (alert) [1319, 1568, 1319].forEach((f, i) => this.tone(f, 0.5 + i * 0.09, 0.2, 0.3, 'sine'));
   };
+  /** A heavy door. */
+  locked = () => { this.hiss(0, 0.25, 0.5, 300, 0.8); this.tone(98, 0, 0.4, 0.5, 'square', 0.7); this.tone(330, 0.16, 0.5, 0.18, 'square', 0.98); };
+  /** The school bell. */
+  jailbreak = () => { for (let i = 0; i < 14; i++) this.tone(i % 2 ? 1480 : 1245, i * 0.055, 0.09, 0.26, 'square'); };
   objective = () => [659, 831, 988].forEach((f, i) => this.tone(f, i * 0.07, 0.28, 0.32, 'sine'));
   wrong = () => { this.tone(233, 0, 0.3, 0.4, 'sawtooth', 0.8); this.tone(165, 0.2, 0.5, 0.4, 'sawtooth', 0.7); };
   caught = () => {

@@ -1,7 +1,7 @@
 /**
  * Plays the built game in real browsers with real key presses and clicks.
- * Three rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made
- * of several tabs of the same browser, and one of phones played by touch.
+ * Four rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made of
+ * several tabs of the same browser, one of phones played by touch, and one at school.
  *
  *   npm run build && npm run test:e2e
  *   npm run test:e2e -- phones          only the named rooms
@@ -13,8 +13,8 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit, type Browser, type CDPSession, type Page } from 'playwright';
 import { SETTING_LIMITS } from '../shared/constants';
-import { KIND_LIST, KINDS, SLOTS, type Kind } from '../shared/map';
-import { findPath } from '../shared/nav';
+import { KIND_LIST, KINDS, type Kind } from '../shared/map';
+import { worldOf, type MapId } from '../shared/maps';
 import type { EntityState } from '../shared/snapshot';
 import { createApp } from '../server/app';
 
@@ -29,7 +29,7 @@ const app = createApp({
 });
 const url = `http://localhost:${await app.listen(0)}`;
 
-type View = { me: number | null; zoom: number; target: number | null; rest: number; entities: (EntityState & { screen: [number, number] })[] };
+type View = { me: number | null; map: MapId; zoom: number; target: number | null; rest: number; entities: (EntityState & { screen: [number, number] })[] };
 const KEYS: string[][] = [[], ['d', 's'], ['s'], ['s', 'a'], ['a'], ['a', 'w'], ['w'], ['w', 'd'], ['d']];
 const problems: string[] = [];
 
@@ -154,6 +154,13 @@ class Tab {
     const box = (await this.page.locator('.pad .act').boundingBox())!;
     await this.fingers.tap(2, box.x + box.width / 2, box.y + box.height / 2);
   }
+  /** Tags whoever is at this spot on the screen. */
+  async accuse(at: [number, number]) {
+    if (!this.fingers) return this.clickAt(at);
+    await this.fingers.tap(3, ...at);
+    await this.page.waitForTimeout(120);
+    await this.act();
+  }
   /** Fails if a panel leaves the screen or covers another. */
   async tidy(where: string) {
     const bad = await this.page.evaluate(() => {
@@ -183,7 +190,7 @@ class Tab {
         await this.steer(0);
         return;
       }
-      const wp = findPath(me.x, me.z, t.x, t.z).find((p) => Math.hypot(p.x - me.x, p.z - me.z) > 0.25) ?? t;
+      const wp = worldOf(v.map).nav.findPath(me.x, me.z, t.x, t.z).find((p) => Math.hypot(p.x - me.x, p.z - me.z) > 0.25) ?? t;
       await this.steer(1 + (((Math.round(Math.atan2(wp.z - me.z, wp.x - me.x) / (Math.PI / 4)) % 8) + 8) % 8));
       await this.page.waitForTimeout(40);
     }
@@ -204,7 +211,7 @@ async function runErrand(tab: Tab) {
   for (const text of await tab.page.locator('.errands li').allTextContents()) {
     const v = await tab.view();
     const me = v.entities.find((e) => e.id === v.me)!;
-    const free = SLOTS.filter((s) => s.kind === errands[text] && !v.entities.some((e) => Math.hypot(e.x - s.px, e.z - s.pz) < 0.5))
+    const free = worldOf(v.map).slots.filter((s) => s.kind === errands[text] && !v.entities.some((e) => Math.hypot(e.x - s.px, e.z - s.pz) < 0.5))
       .sort((p, q) => Math.hypot(p.x - me.x, p.z - me.z) - Math.hypot(q.x - me.x, q.z - me.z));
     if (!free.length) continue;
     await tab.walk(() => free[0], 0.7);
@@ -448,11 +455,77 @@ async function phoneRoom(chrome: Browser, safari: Browser) {
   say('phones', 'the reveal fits');
 }
 
+/** South Brunswick High: caught, led away, locked up in Manny's Room, and broken out again. */
+async function schoolRoom(chrome: Browser) {
+  const tabs = await Promise.all([Tab.open(chrome, 'Max'), Tab.open(chrome, 'Zoe'), Tab.phone(chrome, 'Kit', 390, 760)]);
+  const code = await tabs[0].create();
+  await tabs[0].page.getByRole('radio', { name: 'South Brunswick High' }).click();
+  await Promise.all(tabs.slice(1).map((t) => t.join(code)));
+  await tabs[1].sees('South Brunswick High');
+  await tabs[0].page.waitForTimeout(600);
+  await tabs[0].shot('school-lobby');
+  await tabs[2].tidy('school lobby');
+  await tabs[2].shot('school-lobby-phone');
+  await tabs[0].click('Start the round');
+  const { det, under: [a, b] } = await roles(tabs);
+  await det.sees('The case');
+  await det.crowded();
+  assert.equal((await a.view()).map, 'school');
+  const jail = worldOf('school').jail!;
+  const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
+  const prey = (await a.view()).me!;
+  /** Other people are drawn slightly in the past, so the picture gets a moment to catch up. */
+  const seenBehindBars = async (expected: boolean) => {
+    for (let i = 0; i < 15; i++) {
+      const p = at(prey)(await b.view());
+      if (worldOf('school').nav.isReachable(p.x, p.z) !== expected) return true;
+      await b.page.waitForTimeout(100);
+    }
+    return false;
+  };
+
+  for (let i = 0; i < 15 && !(await a.has('You’ve been caught')); i++) {
+    await det.walk(at(prey), 1.5);
+    await det.accuse(at(prey)(await det.view()).screen);
+    await det.page.waitForTimeout(350);
+  }
+  await a.sees('You’ve been caught', 1000);
+  await det.page.locator('.label.deliver').waitFor({ state: 'attached' });
+  await det.walk(() => ({ x: 9, z: -1 }), 1.2).catch(() => {});
+  await Promise.all(tabs.map((t) => t.tidy('somebody caught')));
+  await det.shot('school-escort');
+  if (await a.has('You’ve been caught')) await det.walk(() => jail.door, 1.4);
+  await a.sees('Locked in Manny’s Room', 3000);
+  assert.ok(await seenBehindBars(true), 'the prisoner is behind bars');
+  await b.page.locator('.label.deliver').waitFor({ state: 'attached' });
+  await Promise.all(tabs.map((t) => t.tidy('somebody in jail')));
+  await a.shot('school-jailed');
+  await tabs[2].shot('school-phone');
+  say('school', `${det.name} caught ${a.name} and walked them to Manny’s Room`);
+
+  await det.walk(() => ({ x: 0, z: 12 }), 1.5);
+  const spots = worldOf('school').slots.filter((s) => s.kind === jail.kind);
+  for (let i = 0; i < 12 && (await a.has('Locked in Manny’s Room')); i++) {
+    await b.walk(() => spots[i % 2], 0.7);
+    if (!(await b.has('Let them out of Manny’s Room'))) continue;
+    await b.act();
+    if (i === 0) await b.shot('school-rescue');
+    await a.sees('Your errands', 5000).catch(() => {});
+  }
+  await a.sees('Your errands', 1000);
+  await det.sees(`Jailbreak! ${a.name} got out!`, 3000);
+  assert.ok(await b.has(/for the rescue/), 'the rescuer is paid');
+  await det.sees(`2 still hiding`);
+  assert.ok(await seenBehindBars(false), 'back among the crowd');
+  await a.walk(() => ({ x: 9, z: 0 }), 1.5);
+  say('school', `${b.name} let ${a.name} out, who walked away`);
+}
+
 const flags = ['--use-angle=default', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
 const [chrome, safari] = await Promise.all([chromium.launch({ channel: 'chrome', args: flags }), webkit.launch()]);
 let failed = false;
 try {
-  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari) };
+  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari), school: () => schoolRoom(chrome) };
   const only = process.argv.slice(2);
   const results = await Promise.allSettled(Object.entries(rooms).filter(([name]) => !only.length || only.includes(name)).map(([, run]) => run()));
   for (const r of results) {

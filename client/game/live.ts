@@ -1,8 +1,10 @@
 import { DETECTIVE_SPEED, DT, WALK_SPEED } from '../../shared/constants';
 import type { Act } from '../../shared/map';
+import { WORLDS } from '../../shared/maps';
 import type { Press, SelfState } from '../../shared/protocol';
 import { makeBody, stepBody, visibleAct, type Body, type Dir } from '../../shared/sim';
 import { decodeSnapshot, type EntityState } from '../../shared/snapshot';
+import type { World } from '../../shared/world';
 
 /** How far in the past other characters are drawn, so there is always a next snapshot to glide towards. */
 const DELAY_MS = 130;
@@ -24,6 +26,11 @@ export class Live {
   giggle = -1;
   /** Seconds until goofing off is possible again. */
   rest = 0;
+  /** 0 free, 1 being led to jail, 2 in jail. */
+  custody: 0 | 1 | 2 = 0;
+  /** Seconds until a prisoner slips away. */
+  slip = 0;
+  world: World = WORLDS.square;
   /** The player's own character as predicted, or null when there is none. */
   me: Body | null = null;
   private frames: Frame[] = [];
@@ -43,7 +50,7 @@ export class Live {
     this.pending = [];
     this.me = null;
     this.err = { x: 0, z: 0 };
-    this.timeLeft = 0;
+    this.timeLeft = this.slip = this.custody = 0;
   }
 
   onSnapshot(data: ArrayBuffer | Uint8Array, self: SelfState | null, now: number, detective: boolean) {
@@ -61,7 +68,10 @@ export class Live {
   }
 
   private reconcile(self: SelfState | null, speed: number) {
-    if (!self) {
+    this.custody = self?.[13] ?? 0;
+    this.slip = self?.[14] ?? 0;
+    // Somebody being led away has no say in it, so there is nothing to predict.
+    if (!self || this.custody === 1) {
       this.me = null;
       this.pending = [];
       return;
@@ -75,7 +85,7 @@ export class Live {
     let last = { x, z };
     for (const p of this.pending) {
       last = { x: me.x, z: me.z };
-      stepBody(me, p.dir);
+      stepBody(this.world, me, p.dir);
     }
     if (before) {
       // Keep drawing from where the character was, and let the difference fade out.
@@ -103,7 +113,7 @@ export class Live {
       this.pending.push({ seq, dir });
       if (this.pending.length > 90) this.pending.shift();
       this.prev = { x: this.me.x, z: this.me.z };
-      stepBody(this.me, dir);
+      stepBody(this.world, this.me, dir);
     }
     const fade = Math.exp(-dt * 11);
     this.err.x *= fade;
@@ -131,7 +141,7 @@ export class Live {
       const f = this.carry / DT;
       out.push({
         id: myEntity,
-        act: visibleAct(this.me),
+        act: visibleAct(this.world, this.me),
         h: this.me.h,
         x: this.prev.x + (this.me.x - this.prev.x) * f + this.err.x,
         z: this.prev.z + (this.me.z - this.prev.z) * f + this.err.z,

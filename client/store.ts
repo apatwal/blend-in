@@ -21,11 +21,13 @@ export interface AppState {
   /** Whole seconds left in the current phase. */
   timeLeft: number;
   /** What E would do right now. */
-  prompt: { label: string; onList: boolean } | null;
+  prompt: { label: string; onList: boolean; rescue: boolean } | null;
   /** 0..1 while the player's own character is busy with something. */
   progress: { value: number; label: string; seated: boolean } | null;
   /** The urge to goof off: whole seconds left (-1: switched off) and until it can be done again. */
   giggle: { left: number; rest: number };
+  /** 1 being led to jail, 2 in it. `slip` is the time until prisoners get away. */
+  custody: { state: 0 | 1 | 2; slip: number };
   /** The character the detective would tag. */
   target: 'none' | 'far' | 'ready';
   muted: boolean;
@@ -39,7 +41,7 @@ export const NO_ROLE: PrivateRole = { role: 'spectator', entity: null, objective
 
 let state: AppState = {
   link: 'connecting', resuming: false, seat: null, room: null, role: NO_ROLE, reveal: null, toasts: [], message: '',
-  timeLeft: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, target: 'none', muted: false, touch: false, spotlight: null,
+  timeLeft: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, target: 'none', muted: false, touch: false, spotlight: null,
 };
 const listeners = new Set<() => void>();
 

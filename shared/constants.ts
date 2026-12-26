@@ -1,3 +1,5 @@
+import type { MapId } from './maps';
+
 /** Simulation rate. Client prediction and the server both step at exactly this rate. */
 export const TICK_RATE = 30;
 export const DT = 1 / TICK_RATE;
@@ -32,15 +34,21 @@ export const CODE_LENGTH = 6;
 /** No 0/O, 1/I/L: codes get read aloud. */
 export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
+/** Caught players slip away again if the detective takes longer than this to lock them up. */
+export const TOW_SECONDS = 25;
+/** How near the jail door counts as delivered. */
+export const DOOR_RANGE = 1.9;
+
 export interface Settings {
+  map: MapId;
   duration: number;
   npcCount: number;
   guesses: number;
   /** Seconds an undercover player can go without goofing off before it happens by itself. 0 turns it off. */
   giggles: number;
 }
-export const DEFAULT_SETTINGS: Settings = { duration: 180, npcCount: 50, guesses: 5, giggles: 45 };
-export type SettingLimits = Record<keyof Settings, { min: number; max: number; step: number }>;
+export const DEFAULT_SETTINGS: Settings = { map: 'square', duration: 180, npcCount: 50, guesses: 5, giggles: 45 };
+export type SettingLimits = Record<Exclude<keyof Settings, 'map'>, { min: number; max: number; step: number }>;
 export const SETTING_LIMITS: SettingLimits = {
   duration: { min: 60, max: 600, step: 30 },
   npcCount: { min: 40, max: 60, step: 5 },
@@ -54,6 +62,8 @@ export const POINTS = {
   survived: 100,
   goof: 15,
   goofClose: 30,
+  /** For each friend let out of jail. */
+  rescue: 40,
   catch: 60,
   cleanSweep: 100,
   spareGuess: 10,

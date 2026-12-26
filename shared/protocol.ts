@@ -1,5 +1,6 @@
 import type { SettingLimits, Settings } from './constants';
 import type { Kind } from './map';
+import type { MapId } from './maps';
 
 export type Phase = 'lobby' | 'countdown' | 'playing' | 'reveal';
 export type Role = 'detective' | 'undercover' | 'spectator';
@@ -13,11 +14,19 @@ export interface PublicPlayer {
   score: number;
   /** Rounds spent as detective. */
   detectiveCount: number;
-  status: 'lobby' | 'undercover' | 'detective' | 'caught' | 'spectating';
+  status: 'lobby' | 'undercover' | 'detective' | 'caught' | 'towed' | 'jailed' | 'spectating';
+}
+
+/** Somebody the detective has caught, on maps with a jail. Their name is out until they get away. */
+export interface Prisoner {
+  entity: number;
+  name: string;
+  jailed: boolean;
 }
 
 export interface PublicRound {
   number: number;
+  map: MapId;
   outfit: number;
   detectiveId: string;
   /** Entity id of the detective, who is always in plain sight. */
@@ -26,6 +35,7 @@ export interface PublicRound {
   undercoverLeft: number;
   /** Characters proven to be NPCs by a wrong guess. */
   cleared: number[];
+  prisoners: Prisoner[];
 }
 
 export interface RoomState {
@@ -83,6 +93,10 @@ export type SelfState = [
   stage: number, slot: number, t: number, armed: 0 | 1, daze: number, goof: number, sprint: number,
   /** Seconds until the giggles win (-1: never), and until goofing off is possible again. */
   giggle: number, rest: number,
+  /** 0 free, 1 being led to jail, 2 in jail. */
+  custody: 0 | 1 | 2,
+  /** Seconds until prisoners slip away: the receiver, or for the detective whoever is next to go. */
+  slip: number,
 ];
 
 /** What was pressed along with a direction. */
@@ -94,6 +108,9 @@ export type GameEvent =
   | { type: 'tag'; entity: number; hit: true; by: string; name: string }
   /** Somebody is goofing off right here. Says where, never who. */
   | { type: 'goof'; x: number; z: number }
+  | { type: 'jailed'; names: string[] }
+  /** Prisoners are on the loose, let out by somebody or because the detective dawdled. */
+  | { type: 'escape'; names: string[]; rescued: boolean; x: number; z: number }
   | { type: 'notice'; text: string };
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -127,6 +144,8 @@ export interface ServerToClient {
   objective: (index: number) => void;
   /** You goofed off: the points it earned, 0 if the giggles got you. */
   goofed: (points: number) => void;
+  /** You let people out of jail. */
+  rescued: (points: number) => void;
   reveal: (r: Reveal | null) => void;
   /** The seat is gone: replaced by another tab, removed by the host, or expired. */
   closed: (reason: string) => void;

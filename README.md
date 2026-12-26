@@ -112,6 +112,17 @@ Phones work upright or sideways. Sideways shows more of the square.
 
 **Goofing off.** Undercover players can jump about and pull a face for points, more if the detective is close. The detective hears it and gets a marker where it happened. The joker then has a couple of seconds of sprinting to get away and look ordinary again. NPCs never do this. Anyone who holds it in for about 45 seconds gets the giggles and does it anyway, for no points.
 
+### Maps
+
+The host picks the map in the lobby.
+
+- **Town Square.** Get caught and you're out for the round.
+- **South Brunswick High.** Get caught and you're off to **Manny's Room**.
+  - The detective has to walk you there. You trail along behind, and slip away if it takes longer than 25 seconds.
+  - A friend who is still free can let everybody out by pressing `E` at the door. NPCs peek in at that door too, so standing there proves nothing.
+  - The detective wins by holding everybody at the same time. Undercover wins if anyone is still free when time runs out.
+  - It is an unofficial tribute, not connected with the school.
+
 **Too easy or too hard?** The host can change all of this in the lobby:
 
 | Setting | Range | Makes it easier for the detective |
@@ -123,7 +134,7 @@ Phones work upright or sideways. Sideways shows more of the square.
 
 | Points | |
 |---|---|
-| Undercover | 25 per errand, 50 for the full list, 100 for not being caught, 15 for goofing off (30 near the detective) |
+| Undercover | 25 per errand, 50 for the full list, 100 for not being caught, 15 for goofing off (30 near the detective), 40 per friend let out of Manny's Room |
 | Detective | 60 per catch, 100 for catching everyone, 10 per spare guess |
 
 **If someone drops out,** their character carries on by itself so nobody can tell. They get it back if they return within 30 seconds, and after that it stays on as a real NPC. If the detective is gone for 30 seconds, the round is called off with no points. Anyone who joins mid-round watches until the next one.
@@ -131,12 +142,13 @@ Phones work upright or sideways. Sideways shows more of the square.
 ## How it works
 
 ```
-shared/   Rules both sides agree on: map, movement, collisions, NPC behaviour, message format
+shared/   Rules both sides agree on: maps, movement, collisions, NPC behaviour, message format
+          maps/      one file per map: walls, furniture and places to do things
 server/   round.ts   the rules of one round, no networking
           room.ts    players, lobby, reconnects, and what each client may know
           app.ts     HTTP, Socket.IO and the 30 Hz loop
 client/   net.ts     connection and state
-          game/      three.js scene, characters, prediction, sound
+          game/      three.js scenery for each map, characters, prediction, sound
           ui/        React screens
 ```
 
@@ -147,6 +159,8 @@ The server decides everything: positions, collisions, objectives, tags, the cloc
 **Why movement doesn't give you away.** NPCs steer by pressing the same virtual keys as players: eight directions, one speed, one "interact" button with the same range and timing.
 
 Your own character moves immediately and is corrected if the server disagrees. Everyone else is drawn 130 ms in the past so they glide between updates.
+
+**Adding a map** takes a layout in `shared/maps/`, an entry in `shared/maps/index.ts`, and a `Scenery` class in `client/game/` to draw it. The tests then check it by themselves: that everything is reachable, that NPCs use all of it, and that nobody gets stuck.
 
 ## Tests
 

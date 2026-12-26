@@ -1,16 +1,19 @@
 import * as THREE from 'three';
 import { DETECTIVE_SPEED, DT, TAG_RANGE } from '../../shared/constants';
-import { Act, HALF, kindInfo, SLOTS } from '../../shared/map';
+import { Act, kindInfo, type Slot } from '../../shared/map';
+import { worldOf, type MapId } from '../../shared/maps';
 import { Press, type GameEvent } from '../../shared/protocol';
-import { findSlot, Stage, visibleAct, type Dir } from '../../shared/sim';
+import { Stage, visibleAct, type Dir } from '../../shared/sim';
 import type { EntityState } from '../../shared/snapshot';
 import { Town } from '../../shared/town';
 import { actions, live, onGameEvent } from '../net';
 import { getState, setState } from '../store';
 import { Awake, controls, isTouch, Stick, watchInputKind } from './controls';
 import { People } from './people';
+import type { Scenery } from './scenery';
+import { SchoolScenery } from './school';
 import { sound } from './sound';
-import { Townscape } from './townscape';
+import { SquareScenery } from './square';
 
 const YAW = Math.PI / 4;
 const PITCH = 0.62;
@@ -27,12 +30,16 @@ export class Engine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 160);
-  private readonly town: Townscape;
+  /** Built the first time each map is shown. */
+  private readonly sceneries = new Map<MapId, Scenery>();
+  private map: MapId = 'square';
+  private world = worldOf('square');
+  private scenery!: Scenery;
   private readonly crowd: People;
   private readonly sleuth: People;
   /** Local strollers behind the menus. Has nothing to do with any real round. */
-  private readonly extras = new Town(38);
-  private extrasBefore = this.extras.bodies.map((b) => ({ x: b.x, z: b.z }));
+  private extras!: Town;
+  private extrasBefore: { x: number; z: number }[] = [];
   private extrasCarry = 0;
 
   private readonly focus = new THREE.Vector3(0, 0, 1);
@@ -44,7 +51,7 @@ export class Engine {
   private readonly keys = new Set<string>();
   private pressed: Press = Press.None;
   /** Where somebody was goofing off a moment ago. */
-  private alerts: { x: number; z: number; at: number }[] = [];
+  private alerts: { x: number; z: number; at: number; text: string }[] = [];
   private readonly mouse = { x: 0, y: 0, movedAt: -1e9 };
   private targetId: number | null = null;
   private lockedId: number | null = null;
@@ -81,10 +88,10 @@ export class Engine {
     this.renderer.toneMappingExposure = 1.05;
     host.appendChild(this.renderer.domElement);
 
-    this.town = new Townscape(this.scene);
+    this.visit('square');
     this.crowd = new People(this.scene, 80);
     this.sleuth = new People(this.scene, 1, true);
-    this.crowd.setOutfit(Math.floor(Math.random() * 6));
+    this.crowd.setOutfit(this.extrasOutfit, 'square');
     this.crowd.onStep = this.sleuth.onStep = (id) => {
       if (id === getState().role.entity && this.inRound) sound.step();
     };
@@ -146,6 +153,20 @@ export class Engine {
     this.resize();
     this.raf = requestAnimationFrame(this.frame);
   }
+
+  /** Moves everything over to another map. */
+  private visit(id: MapId) {
+    if (this.map === id && this.scenery) return;
+    this.map = id;
+    this.world = live.world = worldOf(id);
+    if (!this.sceneries.has(id)) this.sceneries.set(id, id === 'school' ? new SchoolScenery(this.scene) : new SquareScenery(this.scene));
+    this.scenery = this.sceneries.get(id)!;
+    for (const s of this.sceneries.values()) s.group.visible = s === this.scenery;
+    this.extras = new Town(this.world, 38);
+    this.extrasBefore = this.extras.bodies.map((b) => ({ x: b.x, z: b.z }));
+    this.marks.clear();
+  }
+  private readonly extrasOutfit = Math.floor(Math.random() * 6);
 
   dispose() {
     this.abort.abort();
@@ -311,7 +332,7 @@ export class Engine {
   private taggable(): EntityState[] {
     const r = getState().room?.round;
     if (!r) return [];
-    return this.entities.filter((e) => e.id !== r.detectiveEntity && !r.cleared.includes(e.id));
+    return this.entities.filter((e) => e.id !== r.detectiveEntity && !r.cleared.includes(e.id) && !r.prisoners.some((p) => p.entity === e.id));
   }
   private distance(id: number): number {
     const me = this.entities.find((e) => e.id === getState().role.entity);
@@ -378,8 +399,12 @@ export class Engine {
 
   private onEvent = (e: GameEvent) => {
     if (e.type === 'goof') {
-      this.alerts.push({ x: e.x, z: e.z, at: performance.now() });
+      this.alerts.push({ x: e.x, z: e.z, at: performance.now(), text: 'Somebody’s goofing off!' });
       this.burst(e.x, e.z, 12, ['#ffb52e', '#fff3d9', '#ee8fa5']);
+    }
+    if (e.type === 'escape') {
+      this.burst(e.x, e.z, 50, ['#ffb52e', '#fff3d9', '#9fe0b8']);
+      if (getState().role.role === 'detective') this.alerts.push({ x: e.x, z: e.z, at: performance.now(), text: e.rescued ? 'Jailbreak!' : 'They slipped away!' });
     }
     if (e.type !== 'tag') return;
     const t = this.entities.find((x) => x.id === e.entity);
@@ -435,7 +460,7 @@ export class Engine {
     let [px, py] = this.project(x, y, z);
     let edge = false;
     if (clamp) {
-      const mx = kind === 'alert' ? Math.min(140, this.host.clientWidth * 0.36) : Math.min(80, this.host.clientWidth * 0.16);
+      const mx = kind === 'alert' || kind === 'deliver' ? Math.min(140, this.host.clientWidth * 0.36) : Math.min(80, this.host.clientWidth * 0.16);
       let cx = Math.max(mx, Math.min(this.host.clientWidth - mx, px));
       let cy = Math.max(60, Math.min(this.host.clientHeight - 60, py));
       // Keep clear of the panels, leaving by the nearest side that faces the middle of the screen.
@@ -492,6 +517,7 @@ export class Engine {
     const phase = room?.phase ?? 'lobby';
     const isLive = phase !== 'lobby' && !!room?.round;
 
+    this.visit(isLive ? room.round!.map : (room?.settings.map ?? 'square'));
     if (isLive !== this.wasPlaying) {
       this.wasPlaying = isLive;
       this.crowd.forget();
@@ -506,7 +532,7 @@ export class Engine {
 
     let list: EntityState[];
     if (isLive) {
-      this.crowd.setOutfit(room.round!.outfit);
+      this.crowd.setOutfit(room.round!.outfit, this.map);
       if (this.inRound) {
         const dir = this.direction();
         live.advance(dt, dir, () => {
@@ -517,6 +543,7 @@ export class Engine {
       }
       list = live.view(now, role.entity);
     } else {
+      this.crowd.setOutfit(this.extrasOutfit, this.map);
       list = this.stroll(dt);
     }
     this.entities = list;
@@ -526,10 +553,10 @@ export class Engine {
     this.sleuth.draw(list.filter((e) => e.id === detectiveId), now / 1000, dt);
 
     const left = phase === 'playing' ? live.timeLeft / room!.settings.duration : phase === 'reveal' ? 0.12 : 1;
-    this.town.animate(now / 1000, Math.min(1, left));
+    this.scenery.animate(now / 1000, Math.min(1, left));
     const dusk = phase === 'playing' ? 0.08 + (1 - left) * 0.85 : phase === 'reveal' ? 0.9 : phase === 'countdown' ? 0.08 : 0.42;
     this.dusk += (dusk - this.dusk) * (1 - Math.exp(-dt * 1.6));
-    this.town.setDusk(this.dusk);
+    this.scenery.setDusk(this.dusk);
     sound.setTension(phase === 'playing' && live.timeLeft < 30);
 
     this.moveCamera(dt, now, list);
@@ -554,7 +581,7 @@ export class Engine {
     const k = this.extrasCarry / DT;
     return t.bodies.map((b, id) => {
       const a = this.extrasBefore[id];
-      return { id, act: visibleAct(b), h: b.h, x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k };
+      return { id, act: visibleAct(this.world, b), h: b.h, x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k };
     });
   }
 
@@ -601,8 +628,8 @@ export class Engine {
         if (d) {
           const a = ((d - 1) * Math.PI) / 4;
           const speed = DETECTIVE_SPEED * 3.6 * dt;
-          this.free.x = Math.max(-HALF, Math.min(HALF, this.free.x + Math.cos(a) * speed));
-          this.free.z = Math.max(-HALF, Math.min(HALF, this.free.z + Math.sin(a) * speed));
+          this.free.x = Math.max(-this.world.half, Math.min(this.world.half, this.free.x + Math.cos(a) * speed));
+          this.free.z = Math.max(-this.world.half, Math.min(this.world.half, this.free.z + Math.sin(a) * speed));
         }
         tx = this.free.x;
         tz = this.free.z;
@@ -684,24 +711,30 @@ export class Engine {
         const e = list.find((x) => x.id === id);
         if (e) this.label(`c${id}`, '✓', 'cleared', e.x, 1.85, e.z);
       }
+      for (const p of room.round.prisoners) {
+        const e = list.find((x) => x.id === p.entity);
+        if (e) this.label(`p${p.entity}`, p.name, 'name caught', e.x, 1.95, e.z);
+      }
+      this.jailSigns(role.role);
       if (me && role.role === 'undercover') {
         this.mine.visible = true;
         this.mine.position.set(me.x, 0.1, me.z);
         if (now - this.roundStartedAt < 6000) this.label('you', 'You', 'you', me.x, 1.9, me.z);
         const body = live.me;
         if (body?.stage === Stage.Acting) {
-          const k = kindInfo(SLOTS[body.slot].kind);
+          const k = kindInfo(this.world.slots[body.slot].kind);
           const value = Math.min(1, body.t / k.duration);
           progress = { value: Math.round(value * 50) / 50, label: k.label, seated: !!k.seated };
         } else if (body?.stage === Stage.Free) {
-          const s = findSlot(me.x, me.z, (id) => this.occupied(id, me.id));
-          if (s) prompt = { label: kindInfo(s.kind).label, onList: role.objectives.some((o) => o.kind === s.kind && !o.done) };
+          const s = this.world.findSlot(me.x, me.z, (id) => this.occupied(id, me.id));
+          const rescue = s?.kind === this.world.jail?.kind && room.round.prisoners.some((p) => p.jailed);
+          if (s) prompt = { label: rescue ? `Let them out of ${this.world.jail!.name}` : kindInfo(s.kind).label, rescue, onList: role.objectives.some((o) => o.kind === s.kind && !o.done) };
         }
-        for (const o of role.objectives) {
-          if (o.done || (body?.stage === Stage.Acting && SLOTS[body.slot].kind === o.kind)) continue;
-          let best: (typeof SLOTS)[number] | null = null;
+        for (const o of live.custody ? [] : role.objectives) {
+          if (o.done || (body?.stage === Stage.Acting && this.world.slots[body.slot].kind === o.kind)) continue;
+          let best: Slot | null = null;
           let bestD = Infinity;
-          for (const s of SLOTS) {
+          for (const s of this.world.slots) {
             if (s.kind !== o.kind) continue;
             // Prefer a free one, and do not flicker between two that are equally near.
             const d = Math.hypot(s.x - me.x, s.z - me.z) + (this.occupied(s.id, me.id) ? 8 : 0) - (this.marks.get(o.kind) === s.id ? 0.8 : 0);
@@ -719,7 +752,7 @@ export class Engine {
       // The detective is told where it happened. By the time they get there, the clown has moved on.
       this.alerts = this.alerts.filter((a) => now - a.at < 4000);
       if (role.role !== 'undercover' && phase === 'playing') {
-        for (const a of this.alerts) this.label(`g${a.at}`, 'Somebody’s goofing off!', 'alert', a.x, 2.2, a.z, true);
+        for (const a of this.alerts) this.label(`g${a.at}`, a.text, 'alert', a.x, 2.2, a.z, true);
       }
       if (me && role.role === 'detective' && phase === 'playing') {
         this.reach.visible = true;
@@ -727,16 +760,29 @@ export class Engine {
       }
     }
     const s = getState();
-    if (prompt?.label !== s.prompt?.label || prompt?.onList !== s.prompt?.onList) setState({ prompt });
+    if (prompt?.label !== s.prompt?.label || prompt?.onList !== s.prompt?.onList || prompt?.rescue !== s.prompt?.rescue) setState({ prompt });
+    const custody = { state: live.custody, slip: Math.ceil(live.slip) };
+    if (custody.state !== s.custody.state || custody.slip !== s.custody.slip) setState({ custody });
     const giggle = { left: Math.ceil(live.giggle), rest: Math.ceil(live.rest) };
     if (giggle.left !== s.giggle.left || giggle.rest !== s.giggle.rest) setState({ giggle });
     if (progress?.value !== s.progress?.value || progress?.label !== s.progress?.label) setState({ progress });
   }
   private readonly marks = new Map<string, number>();
 
+  /** Points free players at the jail when there is somebody to rescue, and the detective when there is somebody to deliver. */
+  private jailSigns(role: string) {
+    const { jail } = this.world;
+    const prisoners = getState().room?.round?.prisoners ?? [];
+    if (!jail || !prisoners.length) return;
+    const inside = prisoners.filter((p) => p.jailed).length;
+    const { x, z } = jail.door;
+    if (role === 'detective' && prisoners.length > inside) this.label('jail', `Take them to ${jail.name}`, 'deliver', x, 2.2, z, true);
+    if (role === 'undercover' && inside && !live.custody) this.label('jail', `Free ${inside === 1 ? prisoners.find((p) => p.jailed)!.name : `${inside} friends`}`, 'deliver', x, 2.2, z, true);
+  }
+
   /** Whether somebody is visibly using a spot. Worked out from the picture alone. */
   private occupied(slot: number, me: number): boolean {
-    const s = SLOTS[slot];
+    const s = this.world.slots[slot];
     return this.entities.some((e) => e.id !== me && e.act >= Act.Sit && e.act <= Act.Play && Math.hypot(e.x - s.px, e.z - s.pz) < 0.35);
   }
 
@@ -745,6 +791,7 @@ export class Engine {
     const { role } = getState();
     return {
       me: role.entity,
+      map: this.map,
       zoom: this.userZoom,
       target: this.targetId,
       rest: live.rest,

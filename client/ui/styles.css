@@ -112,6 +112,10 @@ kbd {
 .away { opacity: .55; }
 .kick { width: 28px; height: 28px; border-radius: 8px; font-size: 20px; line-height: 1; color: var(--cream-dim); }
 .kick:hover { background: var(--tomato); color: var(--ink); }
+.maps { display: flex; gap: 8px; }
+.maps button { flex: 1; padding: 11px 10px; border-radius: 11px; background: var(--green-2); color: var(--cream-dim); font-weight: 700; font-size: 15px; line-height: 1.2; }
+.maps button:hover:not(:disabled, [aria-checked='true']) { background: var(--green-3); }
+.maps button[aria-checked='true'] { background: var(--cream); color: var(--ink); }
 .settings { display: grid; gap: 6px; }
 .settings > div { display: flex; justify-content: space-between; align-items: center; min-height: 34px; }
 .settings dd { display: flex; align-items: center; gap: 8px; }
@@ -141,6 +145,9 @@ kbd {
 .errands .done i { background: var(--mint); color: var(--ink); box-shadow: none; }
 .card .count { font-size: 16px; color: var(--cream); }
 .card .count b { font: 400 34px/1 var(--display); color: var(--marigold); margin-right: 4px; }
+.card .held { color: var(--cream); font-size: 15px; font-weight: 600; }
+.card .held.soon { color: #ffb9c6; }
+.fate { font-size: 15px; }
 .pips { display: flex; flex-wrap: wrap; gap: 7px; }
 .pips i { width: 20px; height: 20px; border-radius: 50%; background: var(--marigold); transition: .3s; }
 .pips .spent { background: transparent; box-shadow: inset 0 0 0 2px rgb(247 236 212 / .35); transform: scale(.8); }
@@ -148,6 +155,7 @@ kbd {
 .roster li { display: flex; justify-content: space-between; gap: 18px; }
 .roster small { color: var(--cream-dim); font-size: 13px; }
 .roster .detective span, .roster .detective small { color: var(--marigold); font-weight: 700; }
+.roster .towed small, .roster .jailed small { color: #ffb9c6; }
 .roster .caught span { text-decoration: line-through; color: var(--cream-dim); }
 .action { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 94vw; }
 .hint { padding: 8px 18px; border-radius: 99px; background: rgb(40 24 52 / .66); font-size: 14.5px; }
@@ -226,6 +234,9 @@ summary { cursor: pointer; width: max-content; }
 .giggles .bar i { background: #ee8fa5; transition: transform 1s linear; }
 .giggles.soon { color: #ffb9c6; font-weight: 700; }
 .giggles.soon .bar { animation: throb .5s infinite; }
+.label.deliver { font: 400 18px/1 var(--display); color: var(--marigold); text-shadow: 0 1px 3px rgb(20 8 24 / .95), 0 0 12px rgb(20 8 24 / .8); align-items: center; }
+.label.deliver::before { width: 0; height: 0; bottom: -26px; border: 9px solid transparent; border-top: 13px solid var(--marigold); border-bottom: 0; animation: bob .8s infinite alternate ease-in-out; }
+.label.deliver.edge::before { bottom: auto; border: 9px solid transparent; border-left: 14px solid var(--marigold); border-right: 0; animation: none; transform: translate(calc(cos(var(--point)) * 128px), calc(sin(var(--point)) * 24px)) rotate(var(--point)); }
 .label.alert { font: 400 19px/1 var(--display); color: #ffb9c6; text-shadow: 0 1px 3px rgb(20 8 24 / .95), 0 0 12px rgb(20 8 24 / .8); align-items: center; }
 .label.alert::before { width: 34px; height: 34px; bottom: -74px; border-radius: 50%; border: 4px solid #ff7d99; animation: ping .8s infinite; }
 .label.alert.edge::before { bottom: auto; width: 0; height: 0; border-radius: 0; border: 9px solid transparent; border-left: 14px solid #ff7d99; border-right: 0; animation: none; transform: translate(calc(cos(var(--point)) * 118px), calc(sin(var(--point)) * 24px)) rotate(var(--point)); }
@@ -257,7 +268,7 @@ summary { cursor: pointer; width: max-content; }
 
 @media (max-width: 900px) {
   .rules { grid-template-columns: 1fr; gap: 14px; }
-  .roster li:not(.detective):not(.caught) small { display: none; }
+  .roster li:not(.detective):not(.caught):not(.towed):not(.jailed) small { display: none; }
 }
 
 /* Phones, either way up */
@@ -284,7 +295,9 @@ summary { cursor: pointer; width: max-content; }
   .hud .left { width: auto; max-width: 220px; }
   .card { padding: 12px 15px; gap: 6px; border-radius: 13px; }
   .card h2 { font-size: 16px; }
-  .card p:last-child { display: none; }
+  .card p:last-child:not(.held) { display: none; }
+  .fate { font-size: 13px; }
+  .card .held { font-size: 13px; }
   .card .count { font-size: 14px; }
   .card .count b { font-size: 25px; }
   .errands { gap: 4px; }
