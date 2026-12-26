@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DETECTIVE_SPEED, DT, TAG_RANGE } from '../../shared/constants';
+import { DETECTIVE_SPEED, DT, STAMINA, TAG_RANGE } from '../../shared/constants';
 import { Act, kindInfo, type Slot } from '../../shared/map';
 import { worldOf, type MapId } from '../../shared/maps';
 import { Press, type GameEvent } from '../../shared/protocol';
@@ -10,6 +10,7 @@ import { actions, live, onGameEvent } from '../net';
 import { getState, setState } from '../store';
 import { Awake, controls, isTouch, Stick, watchInputKind } from './controls';
 import { People } from './people';
+import { Minimap, type Dot } from './minimap';
 import type { Scenery } from './scenery';
 import { SchoolScenery } from './school';
 import { sound } from './sound';
@@ -52,6 +53,8 @@ export class Engine {
   private pressed: Press = Press.None;
   /** Where somebody was goofing off a moment ago. */
   private alerts: { x: number; z: number; at: number; text: string }[] = [];
+  private readonly minimap = new Minimap();
+  private minimapAt = 0;
   private readonly mouse = { x: 0, y: 0, movedAt: -1e9 };
   private targetId: number | null = null;
   private lockedId: number | null = null;
@@ -89,8 +92,8 @@ export class Engine {
     host.appendChild(this.renderer.domElement);
 
     this.visit('square');
-    this.crowd = new People(this.scene, 80);
-    this.sleuth = new People(this.scene, 1, true);
+    this.crowd = new People(this.scene, 128);
+    this.sleuth = new People(this.scene, 4, true);
     this.crowd.setOutfit(this.extrasOutfit, 'square');
     this.crowd.onStep = this.sleuth.onStep = (id) => {
       if (id === getState().role.entity && this.inRound) sound.step();
@@ -162,7 +165,7 @@ export class Engine {
     if (!this.sceneries.has(id)) this.sceneries.set(id, id === 'school' ? new SchoolScenery(this.scene) : new SquareScenery(this.scene));
     this.scenery = this.sceneries.get(id)!;
     for (const s of this.sceneries.values()) s.group.visible = s === this.scenery;
-    this.extras = new Town(this.world, 38);
+    this.extras = new Town(this.world, 38, true);
     this.extrasBefore = this.extras.bodies.map((b) => ({ x: b.x, z: b.z }));
     this.marks.clear();
   }
@@ -279,6 +282,10 @@ export class Engine {
     sound.click();
   }
 
+  private get running() {
+    return controls.run || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+  }
+
   /** Held keys as one of eight world directions. "Up" is away from the camera. */
   private direction(): Dir {
     let sx = 0;
@@ -332,7 +339,7 @@ export class Engine {
   private taggable(): EntityState[] {
     const r = getState().room?.round;
     if (!r) return [];
-    return this.entities.filter((e) => e.id !== r.detectiveEntity && !r.cleared.includes(e.id) && !r.prisoners.some((p) => p.entity === e.id));
+    return this.entities.filter((e) => !r.detectives.some((d) => d.entity === e.id) && !r.cleared.includes(e.id) && !r.prisoners.some((p) => p.entity === e.id));
   }
   private distance(id: number): number {
     const me = this.entities.find((e) => e.id === getState().role.entity);
@@ -404,7 +411,7 @@ export class Engine {
     }
     if (e.type === 'escape') {
       this.burst(e.x, e.z, 50, ['#ffb52e', '#fff3d9', '#9fe0b8']);
-      if (getState().role.role === 'detective') this.alerts.push({ x: e.x, z: e.z, at: performance.now(), text: e.rescued ? 'Jailbreak!' : 'They slipped away!' });
+      if (getState().role.role === 'detective') this.alerts.push({ x: e.x, z: e.z, at: performance.now(), text: e.how === 'slipped' ? 'They slipped away!' : 'Jailbreak!' });
     }
     if (e.type !== 'tag') return;
     const t = this.entities.find((x) => x.id === e.entity);
@@ -493,7 +500,7 @@ export class Engine {
   private measurePanels(now: number) {
     if (now - this.panelsAt < 400) return;
     this.panelsAt = now;
-    this.panels = [...document.querySelectorAll('.hud .timer, .hud .card, .roster, .briefing, .action > *, .pad')].map((e) => e.getBoundingClientRect());
+    this.panels = [...document.querySelectorAll('.hud .timer, .hud .card, .roster, .briefing, .action > *, .pad, .minimap, .stamina')].map((e) => e.getBoundingClientRect());
   }
   private sweepLabels() {
     for (const [key, el] of this.labels) {
@@ -535,7 +542,8 @@ export class Engine {
       this.crowd.setOutfit(room.round!.outfit, this.map);
       if (this.inRound) {
         const dir = this.direction();
-        live.advance(dt, dir, () => {
+        live.sprint = room.settings.sprint;
+        live.advance(dt, dir, this.running, () => {
           const p = this.pressed;
           this.pressed = Press.None;
           return p;
@@ -548,9 +556,9 @@ export class Engine {
     }
     this.entities = list;
 
-    const detectiveId = isLive ? room.round!.detectiveEntity : -1;
-    this.crowd.draw(list.filter((e) => e.id !== detectiveId), now / 1000, dt);
-    this.sleuth.draw(list.filter((e) => e.id === detectiveId), now / 1000, dt);
+    const detectives = new Set(isLive ? room.round!.detectives.map((d) => d.entity) : []);
+    this.crowd.draw(list.filter((e) => !detectives.has(e.id)), now / 1000, dt);
+    this.sleuth.draw(list.filter((e) => detectives.has(e.id)), now / 1000, dt);
 
     const left = phase === 'playing' ? live.timeLeft / room!.settings.duration : phase === 'reveal' ? 0.12 : 1;
     this.scenery.animate(now / 1000, Math.min(1, left));
@@ -565,6 +573,7 @@ export class Engine {
     this.updateTarget(now);
     this.updateSparks(dt);
     this.sweepLabels();
+    this.updateMinimap(now, list);
     this.renderer.render(this.scene, this.camera);
   };
   private dusk = 0.42;
@@ -763,6 +772,10 @@ export class Engine {
     if (prompt?.label !== s.prompt?.label || prompt?.onList !== s.prompt?.onList || prompt?.rescue !== s.prompt?.rescue) setState({ prompt });
     const custody = { state: live.custody, slip: Math.ceil(live.slip) };
     if (custody.state !== s.custody.state || custody.slip !== s.custody.slip) setState({ custody });
+    const stamina = { level: Math.round(((live.me?.stamina ?? STAMINA) / STAMINA) * 40) / 40, winded: live.me?.winded ?? false };
+    if (stamina.level !== s.stamina.level || stamina.winded !== s.stamina.winded) setState({ stamina });
+    const camp = Math.ceil(live.camp);
+    if (camp !== s.camp) setState({ camp });
     const giggle = { left: Math.ceil(live.giggle), rest: Math.ceil(live.rest) };
     if (giggle.left !== s.giggle.left || giggle.rest !== s.giggle.rest) setState({ giggle });
     if (progress?.value !== s.progress?.value || progress?.label !== s.progress?.label) setState({ progress });
@@ -778,6 +791,30 @@ export class Engine {
     const { x, z } = jail.door;
     if (role === 'detective' && prisoners.length > inside) this.label('jail', `Take them to ${jail.name}`, 'deliver', x, 2.2, z, true);
     if (role === 'undercover' && inside && !live.custody) this.label('jail', `Free ${inside === 1 ? prisoners.find((p) => p.jailed)!.name : `${inside} friends`}`, 'deliver', x, 2.2, z, true);
+  }
+
+  /** Shows the viewer themselves, the detectives, and places. Undercover friends are never on it. */
+  private updateMinimap(now: number, list: EntityState[]) {
+    const canvas = controls.minimap;
+    const { room, role } = getState();
+    if (!canvas || !room?.round || now - this.minimapAt < 50) return;
+    this.minimapAt = now;
+    const dots: Dot[] = [];
+    if (this.world.jail) dots.push({ ...this.world.jail.door, kind: 'jail' });
+    if (role.role === 'undercover' && !live.custody) {
+      for (const o of role.objectives) {
+        const s = o.done ? undefined : this.world.slots[this.marks.get(o.kind) ?? -1];
+        if (s) dots.push({ x: s.x, z: s.z, kind: 'errand' });
+      }
+    }
+    if (role.role !== 'undercover') for (const a of this.alerts) dots.push({ x: a.x, z: a.z, kind: 'alert' });
+    for (const d of room.round.detectives) {
+      const e = d.entity === role.entity ? undefined : list.find((x) => x.id === d.entity);
+      if (e) dots.push({ x: e.x, z: e.z, kind: 'detective' });
+    }
+    const me = role.entity === null ? undefined : list.find((e) => e.id === role.entity);
+    if (me) dots.push({ x: me.x, z: me.z, kind: 'me' });
+    this.minimap.draw(canvas, this.world, dots, now);
   }
 
   /** Whether somebody is visibly using a spot. Worked out from the picture alone. */

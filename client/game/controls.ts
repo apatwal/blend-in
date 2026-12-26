@@ -9,6 +9,10 @@ export const controls = {
   act: () => {},
   /** Jump about and pull a face. */
   goof: () => {},
+  /** Hold down to run. */
+  run: false,
+  /** Where the minimap is to be drawn, while it is on screen. */
+  minimap: null as HTMLCanvasElement | null,
   /** Mark another character within reach. */
   next: () => {},
 };
@@ -24,7 +28,7 @@ export function watchInputKind(signal: AbortSignal) {
   set(matchMedia('(pointer: coarse)').matches);
   addEventListener('pointerdown', (e) => set(isTouch(e)), { signal, capture: true });
   addEventListener('keydown', (e) => {
-    if (!(e.target instanceof HTMLInputElement) && /^(Key|Arrow|Space)/.test(e.code)) set(false);
+    if (!(e.target instanceof HTMLInputElement) && /^(Key|Arrow|Space|Shift)/.test(e.code)) set(false);
   }, { signal, capture: true });
 }
 

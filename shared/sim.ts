@@ -1,4 +1,4 @@
-import { DT, SPRINT_FACTOR, SPRINT_SECONDS, WALK_SPEED } from './constants';
+import { DT, RECHARGE_SECONDS, RUN_SPEED, SECOND_WIND, SPRINT_SECONDS, STAMINA, WALK_SPEED } from './constants';
 import { Act, kindInfo } from './map';
 import type { World } from './world';
 
@@ -27,12 +27,18 @@ export interface Body {
   daze: number;
   /** Seconds of clowning around left. Only players ever do this. */
   goof: number;
-  /** Seconds of running away left. */
+  /** Seconds of running away left. Free, after goofing off or breaking out. */
   sprint: number;
+  /** Seconds of running left in the bar. */
+  stamina: number;
+  /** The bar ran out and is still catching up. */
+  winded: boolean;
+  /** Ran on this tick, for whichever reason. */
+  running: boolean;
 }
 
 export function makeBody(x: number, z: number, h: number, speed = WALK_SPEED): Body {
-  return { x, z, h, speed, moving: false, stage: Stage.Free, slot: -1, t: 0, armed: true, daze: 0, goof: 0, sprint: 0 };
+  return { x, z, h, speed, moving: false, stage: Stage.Free, slot: -1, t: 0, armed: true, daze: 0, goof: 0, sprint: 0, stamina: STAMINA, winded: false, running: false };
 }
 
 /** Direction input: 0 is "none", 1..8 are 45° steps from +x towards +z. */
@@ -60,8 +66,16 @@ export function begin(b: Body, slot: number) {
 }
 
 /** Advances one tick. Returns true on the tick an activity is completed. */
-export function stepBody(world: World, b: Body, dir: Dir): boolean {
-  b.moving = false;
+export function stepBody(world: World, b: Body, dir: Dir, run = false): boolean {
+  b.moving = b.running = false;
+  const spend = run && dir !== 0 && !b.winded && b.stage === Stage.Free && b.sprint <= 0 && b.daze <= 0 && b.goof <= 0;
+  if (spend) {
+    b.stamina = Math.max(0, b.stamina - DT);
+    if (b.stamina === 0) b.winded = true;
+  } else {
+    b.stamina = Math.min(STAMINA, b.stamina + (DT * STAMINA) / RECHARGE_SECONDS);
+    if (b.stamina >= STAMINA * SECOND_WIND) b.winded = false;
+  }
   if (b.daze > 0) {
     b.daze -= DT;
     return false;
@@ -93,11 +107,12 @@ export function stepBody(world: World, b: Body, dir: Dir): boolean {
     } else if (b.t > 1.5) {
       release(world, b);
     } else {
+      const { x, z } = b;
       b.x += (dx / dist) * step;
       b.z += (dz / dist) * step;
       b.h = Math.atan2(dz, dx);
       b.moving = true;
-      world.collide(b);
+      world.settle(b, x, z);
     }
     return false;
   }
@@ -113,13 +128,15 @@ export function stepBody(world: World, b: Body, dir: Dir): boolean {
 
   if (dir !== 0) {
     const { x, z } = b;
-    const step = b.speed * (b.sprint > 0 ? SPRINT_FACTOR : 1) * DT;
+    const fast = spend || b.sprint > 0;
+    const step = (fast ? RUN_SPEED : b.speed) * DT;
     b.x += DIR_X[dir] * step;
     b.z += DIR_Z[dir] * step;
     b.h = DIR_ANGLE[dir];
-    world.collide(b);
+    world.settle(b, x, z);
     // Pushing against a wall reads as standing still.
     b.moving = Math.hypot(b.x - x, b.z - z) > step * 0.3;
+    b.running = fast && b.moving;
   }
   return false;
 }
@@ -128,5 +145,5 @@ export function visibleAct(world: World, b: Body): Act {
   if (b.daze > 0) return Act.Startled;
   if (b.goof > 0) return Act.Goof;
   if (b.stage === Stage.Acting) return kindInfo(world.slots[b.slot].kind).act;
-  return b.moving ? Act.Walk : Act.Idle;
+  return b.moving ? (b.running ? Act.Run : Act.Walk) : Act.Idle;
 }

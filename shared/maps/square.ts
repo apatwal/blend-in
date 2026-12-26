@@ -18,6 +18,10 @@ p.slot('order', -11.9, -16.3, NORTH);
 for (const x of [-2.9, 0.9, 14.6, 18.4]) p.slot('window', x, -16.3, NORTH);
 for (const z of [6.8, 11.2]) p.slot('window', -16.3, z, WEST);
 
+// Hedges across the alleys: anybody in there would be hidden from the camera altogether.
+for (const [x, w] of [[-16.5, 1], [-5.5, 1], [3.5, 1], [21.25, 1.5]]) p.box('hedge', x, -17.4, w, 0.8);
+p.box('hedge', -17.4, -16, 0.8, 2);
+
 // --- Café terrace ---
 p.table('cafeTable', 'coffee', -14, -12.4);
 p.table('cafeTable', 'coffee', -9.8, -12.4);
@@ -68,7 +72,7 @@ p.round('pond', 13.5, 14, 3.4);
 p.ring('ducks', 13.5, 14, 4.1, [30, 100, 160, 215, 300]);
 p.bench(7.2, 14, 1);
 p.bench(14.5, 7.8, 0);
-p.bench(20.2, 15, 3);
+p.bench(20.9, 15, 3); // Right up against the hedge.
 for (const [x, z] of [[6.8, 8.2], [8.2, 19.6], [19.4, 20], [19.8, 8.6], [-16, 19.5], [-6.3, 20.2], [-15.6, 14.8]]) {
   p.round('tree', x, z, 0.4);
 }

@@ -1,6 +1,7 @@
-import type { MouseEvent, PointerEvent } from 'react';
+import { useEffect, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import { kindInfo } from '../../shared/map';
 import { controls } from '../game/controls';
+import { joinNames } from '../net';
 import { useApp } from '../store';
 import { clock } from './Lobby';
 
@@ -59,9 +60,23 @@ function Caught() {
       <h2>{state === 1 ? 'You’ve been caught' : 'Locked in Manny’s Room'}</h2>
       <div className="fate">
         {state === 1
-          ? `If the detective doesn’t get you to Manny’s Room within ${slip}s, you’re free.`
+          ? `If you’re not in Manny’s Room within ${slip}s, you’re free.`
           : `${alone === 1 ? 'One friend is' : `${alone} friends are`} still out there. Any of them can let you out at the door.`}
       </div>
+    </div>
+  );
+}
+
+function Minimap() {
+  return <canvas className="minimap" ref={(c) => { controls.minimap = c; }} aria-hidden />;
+}
+
+function Stamina() {
+  const { level, winded } = useApp((s) => s.stamina);
+  return (
+    <div className={`stamina ${winded ? 'winded' : ''} ${level >= 1 ? 'full' : ''}`}>
+      <kbd>Shift</kbd>
+      <div className="bar" role="meter" aria-label="Sprint" aria-valuenow={Math.round(level * 100)}><i style={{ transform: `scaleX(${level})` }} /></div>
     </div>
   );
 }
@@ -69,6 +84,7 @@ function Caught() {
 function Case() {
   const round = useApp((s) => s.room!.round!);
   const slip = useApp((s) => s.custody.slip);
+  const camp = useApp((s) => s.camp);
   const inside = round.prisoners.filter((p) => p.jailed).length;
   const total = useApp((s) => s.room!.settings.guesses);
   return (
@@ -77,6 +93,7 @@ function Case() {
       <p className="count"><b>{round.undercoverLeft}</b> still hiding</p>
       {inside > 0 && <p className="held">{inside} in Manny’s Room</p>}
       {slip > 0 && <p className="held soon">Slipping away in {slip}s</p>}
+      {camp >= 0 && camp <= 20 && <p className="held soon">Move along, or Manny lets everyone out in {camp}s</p>}
       <div className="pips" role="img" aria-label={`${round.guessesLeft} of ${total} wrong guesses left`}>
         {Array.from({ length: total }, (_, i) => <i key={i} className={i < round.guessesLeft ? '' : 'spent'} />)}
       </div>
@@ -129,7 +146,25 @@ const press = (what: () => void) => ({
   onClick: (e: MouseEvent) => { if (e.detail === 0) what(); },
 });
 
+function RunButton() {
+  const { level, winded } = useApp((s) => s.stamina);
+  const set = (on: boolean) => () => { controls.run = on; };
+  return (
+    <button
+      className={`run ${winded ? 'winded' : ''}`}
+      style={{ '--level': `${level * 360}deg` } as CSSProperties}
+      onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); controls.run = true; }}
+      onPointerUp={set(false)}
+      onPointerCancel={set(false)}
+      onLostPointerCapture={set(false)}
+    >
+      Run
+    </button>
+  );
+}
+
 function Pad() {
+  const sprint = useApp((s) => s.room!.settings.sprint);
   const role = useApp((s) => s.role.role);
   const phase = useApp((s) => s.room!.phase);
   const can = useApp((s) => !!s.prompt);
@@ -138,13 +173,14 @@ function Pad() {
   const rest = useApp((s) => s.giggle.rest);
   const custody = useApp((s) => s.custody.state);
   if (custody === 1) return null;
+  const run = sprint && phase !== 'reveal' && <RunButton />;
   if (role === 'undercover') {
-    return <div className="pad">{phase === 'playing' && <button className={`next ${rest > 0 ? 'resting' : 'ready'}`} {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>}{!custody && <button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>}</div>;
+    return <div className="pad"><div className="side">{run}{phase === 'playing' && <button className={`next ${rest > 0 ? 'resting' : 'ready'}`} {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>}</div>{!custody && <button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>}</div>;
   }
   if (role === 'detective' && phase === 'playing') {
     return (
       <div className="pad">
-        <button className="next" {...press(() => controls.next())}>Next</button>
+        <div className="side">{run}<button className="next" {...press(() => controls.next())}>Next</button></div>
         <button className={`act tag ${target === 'ready' ? '' : 'idle'}`} {...press(() => controls.act())}>Tag</button>
       </div>
     );
@@ -160,21 +196,29 @@ export function Hud() {
   const status = useApp((s) => s.room!.players.find((p) => p.id === s.seat?.playerId)?.status);
   const time = useApp((s) => s.timeLeft);
   const round = useApp((s) => s.room!.round!);
-  const detective = useApp((s) => s.room!.players.find((p) => p.id === s.room!.round!.detectiveId)?.name ?? 'The detective');
+  const settings = useApp((s) => s.room!.settings);
+  const players = useApp((s) => s.room!.players);
+  const me = useApp((s) => s.seat?.playerId);
+  const names = round.detectives.map((d) => players.find((p) => p.id === d.id)?.name).filter((n) => n !== undefined);
+  const partners = round.detectives.filter((d) => d.id !== me).map((d) => players.find((p) => p.id === d.id)?.name).filter((n) => n !== undefined);
+  const several = round.detectives.length > 1;
+  // A button that disappears mid-press never sends its release.
+  useEffect(() => () => { controls.run = false; }, []);
 
   if (phase === 'countdown' && role === 'detective') {
     return (
       <div className="blindfold">
-        <p>You’re the detective</p>
+        <p>{several ? 'You’re a detective' : 'You’re the detective'}</p>
         <b key={time}>{time}</b>
-        <p>No peeking. {round.undercoverLeft} of your friends are getting into character.</p>
+        <p>No peeking. {round.undercoverLeft === 1 ? 'One of your friends is' : `${round.undercoverLeft} of your friends are`} getting into character.</p>
+        {partners.length > 0 && <p>You’re working with {joinNames(partners)}.</p>}
       </div>
     );
   }
   return (
     <div className={`hud ${touch ? 'touch' : ''}`}>
       <div className={`timer ${phase === 'playing' && time <= 15 ? 'late' : ''}`} role="timer">
-        <small>{phase === 'countdown' ? 'Detective arrives in' : `Round ${round.number}`}</small>
+        <small>{phase === 'countdown' ? (several ? 'Detectives arrive in' : 'Detective arrives in') : `Round ${round.number}`}</small>
         <b>{phase === 'countdown' ? time : clock(time)}</b>
       </div>
       <div className="left">
@@ -185,11 +229,13 @@ export function Hud() {
       {phase === 'countdown' && role === 'undercover' && (
         <div className="briefing">
           <h2>You’re undercover</h2>
-          <p>Find yourself, then act natural. {detective} can’t see you yet.</p>
+          <p>Find yourself, then act natural. {joinNames(names) || 'The detective'} can’t see you yet.</p>
         </div>
       )}
       {status === 'caught' && <div className="briefing caught"><h2>Cover blown</h2><p>Enjoy the show. No hints to the others!</p></div>}
       <div className="action"><Action /></div>
+      {settings.minimap && <Minimap />}
+      {settings.sprint && !touch && role !== 'spectator' && custody !== 1 && <Stamina />}
       {touch && <Pad />}
     </div>
   );

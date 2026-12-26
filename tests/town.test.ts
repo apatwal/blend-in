@@ -64,6 +64,64 @@ describe.each(MAP_IDS)('characters: %s', (id) => {
     expect(town.taken(s.id)).toBe(false);
   });
 
+  it('cannot be shoved into the furniture, however tight the corner', () => {
+    for (let k = 0; k < 400; k++) {
+      const p = world.nav.randomPoint();
+      const b = makeBody(p.x, p.z, 0);
+      b.sprint = 99;
+      let dir = 1;
+      for (let i = 0; i < 150; i++) {
+        if (i % 25 === 0) dir = 1 + Math.floor(Math.random() * 8);
+        stepBody(world, b, dir);
+        expect(world.isFree(b.x, b.z, 0.32), `${b.x},${b.z}`).toBe(true);
+      }
+    }
+  });
+
+  it('has no nook that a person fits into but nobody could find the way out of', () => {
+    const step = 0.2;
+    const n = Math.round((world.half * 2) / step);
+    const at = (i: number) => -world.half + (i + 0.5) * step;
+    const seen = new Uint8Array(n * n);
+    const queue = [Math.floor((world.start.z + world.half) / step) * n + Math.floor((world.start.x + world.half) / step)];
+    seen[queue[0]] = 1;
+    while (queue.length) {
+      const c = queue.pop()!;
+      const [i, j] = [c % n, Math.floor(c / n)];
+      // The first stop of any route has to be in plain sight, or the autopilot would walk into something.
+      const first = world.nav.nearest(at(i), at(j));
+      expect(world.clearLine(at(i), at(j), first.x, first.z), `${at(i).toFixed(1)},${at(j).toFixed(1)}`).toBe(true);
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const [u, v] = [i + di, j + dj];
+        if (u < 0 || v < 0 || u >= n || v >= n || seen[v * n + u] || !world.isFree(at(u), at(v), 0.33)) continue;
+        seen[v * n + u] = 1;
+        queue.push(v * n + u);
+      }
+    }
+  });
+
+  it('can always walk away, from every activity and from any corner they were shoved into', () => {
+    const starts = [...SLOTS.map((s) => ({ x: s.x, z: s.z })), ...Array.from({ length: 120 }, () => {
+      const p = world.nav.randomPoint();
+      const b = makeBody(p.x, p.z, 0);
+      for (let i = 0, dir = 1; i < 200; i++) {
+        if (i % 40 === 0) dir = 1 + Math.floor(Math.random() * 8);
+        stepBody(world, b, dir);
+      }
+      return { x: b.x, z: b.z };
+    })];
+    for (const from of starts) {
+      const b = makeBody(from.x, from.z, 0);
+      let home = false;
+      for (let i = 0; i < 1500 && !home; i++) {
+        const wp = world.nav.findPath(b.x, b.z, world.start.x, world.start.z).find((q) => Math.hypot(q.x - b.x, q.z - b.z) > 0.25) ?? world.start;
+        stepBody(world, b, 1 + (((Math.round(Math.atan2(wp.z - b.z, wp.x - b.x) / (Math.PI / 4)) % 8) + 8) % 8));
+        home = Math.hypot(b.x - world.start.x, b.z - world.start.z) < 1.5;
+      }
+      expect(home, `stuck after starting at ${from.x},${from.z}`).toBe(true);
+    }
+  });
+
   it('cannot walk through solid things', () => {
     for (let dir = 1; dir <= 8; dir++) {
       const b = makeBody(world.start.x, world.start.z, 0);

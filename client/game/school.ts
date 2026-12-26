@@ -384,7 +384,7 @@ export class SchoolScenery extends Scenery {
         return;
       }
       const c = (t * 0.42 + i * 0.5) % 1;
-      const [fx, fz, tx, tz] = i ? [9.4, 17, 9.4, 20.2] : [16.6, 11.7, 20.1, 11.7];
+      const [fx, fz, tx, tz] = i ? [9.4, 17, 9.4, 20.7] : [16.6, 11.7, 20.7, 11.7];
       if (c < 0.36) {
         const p = c / 0.36;
         b.position.set(fx + (tx - fx) * p, 1.5 + Math.sin(p * Math.PI) * 1.9 + p * 0.85, fz + (tz - fz) * p);

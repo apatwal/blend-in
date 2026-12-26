@@ -28,9 +28,8 @@ export interface PublicRound {
   number: number;
   map: MapId;
   outfit: number;
-  detectiveId: string;
-  /** Entity id of the detective, who is always in plain sight. */
-  detectiveEntity: number;
+  /** Detectives are always in plain sight, so their characters are no secret. */
+  detectives: { id: string; entity: number }[];
   guessesLeft: number;
   undercoverLeft: number;
   /** Characters proven to be NPCs by a wrong guess. */
@@ -95,13 +94,20 @@ export type SelfState = [
   giggle: number, rest: number,
   /** 0 free, 1 being led to jail, 2 in jail. */
   custody: 0 | 1 | 2,
-  /** Seconds until prisoners slip away: the receiver, or for the detective whoever is next to go. */
+  /** Seconds until prisoners slip away: the receiver, or for a detective whoever is next to go. */
   slip: number,
+  stamina: number, winded: 0 | 1,
+  /** For detectives: seconds until loitering opens the jail, or -1 while nobody is loitering. */
+  camp: number,
 ];
 
 /** What was pressed along with a direction. */
 export const Press = { None: 0, Interact: 1, Goof: 2 } as const;
 export type Press = (typeof Press)[keyof typeof Press];
+/** Added to a press while the run key is held. */
+export const RUN = 4;
+
+export type Escape = 'rescued' | 'slipped' | 'camped';
 
 export type GameEvent =
   | { type: 'tag'; entity: number; hit: false; by: string }
@@ -109,8 +115,8 @@ export type GameEvent =
   /** Somebody is goofing off right here. Says where, never who. */
   | { type: 'goof'; x: number; z: number }
   | { type: 'jailed'; names: string[] }
-  /** Prisoners are on the loose, let out by somebody or because the detective dawdled. */
-  | { type: 'escape'; names: string[]; rescued: boolean; x: number; z: number }
+  /** Prisoners are on the loose: let out by a friend, by dawdling on the way, or because detectives loitered at the jail. */
+  | { type: 'escape'; names: string[]; how: Escape; x: number; z: number }
   | { type: 'notice'; text: string };
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -132,7 +138,7 @@ export interface ClientToServer {
   toLobby: () => void;
   kick: (playerId: string) => void;
   /** One message per simulation step: sequence number, direction 0..8, what else was pressed. */
-  input: (seq: number, dir: number, press: Press) => void;
+  input: (seq: number, dir: number, press: number) => void;
   tag: (entity: number, cb: (r: Result) => void) => void;
 }
 

@@ -105,6 +105,12 @@ export class Nav {
     return { x: this.toWorld(c % this.n), z: this.toWorld(Math.floor(c / this.n)) };
   }
 
+  /** Where a route from here would start. */
+  nearest(x: number, z: number): Point {
+    const c = this.nearestOpen(x, z);
+    return { x: this.toWorld(c % this.n), z: this.toWorld(Math.floor(c / this.n)) };
+  }
+
   isReachable(x: number, z: number): boolean {
     const c = this.nearestOpen(x, z);
     return Math.hypot(this.toWorld(c % this.n) - x, this.toWorld(Math.floor(c / this.n)) - z) < 0.75;

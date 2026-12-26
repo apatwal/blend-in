@@ -1,7 +1,7 @@
 import { DETECTIVE_SPEED, DT, WALK_SPEED } from '../../shared/constants';
 import type { Act } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
-import type { Press, SelfState } from '../../shared/protocol';
+import { RUN, type SelfState } from '../../shared/protocol';
 import { makeBody, stepBody, visibleAct, type Body, type Dir } from '../../shared/sim';
 import { decodeSnapshot, type EntityState } from '../../shared/snapshot';
 import type { World } from '../../shared/world';
@@ -30,19 +30,23 @@ export class Live {
   custody: 0 | 1 | 2 = 0;
   /** Seconds until a prisoner slips away. */
   slip = 0;
+  /** Seconds until loitering detectives open the jail, or -1. */
+  camp = -1;
+  /** Whether this round has sprinting. */
+  sprint = false;
   world: World = WORLDS.square;
   /** The player's own character as predicted, or null when there is none. */
   me: Body | null = null;
   private frames: Frame[] = [];
   private clock = 0;
   private lastTick = -1;
-  private pending: { seq: number; dir: Dir }[] = [];
+  private pending: { seq: number; dir: Dir; run: boolean }[] = [];
   private seq = 0;
   private prev = { x: 0, z: 0 };
   private err = { x: 0, z: 0 };
   private carry = 0;
 
-  constructor(private readonly send: (seq: number, dir: Dir, press: Press) => void) {}
+  constructor(private readonly send: (seq: number, dir: Dir, press: number) => void) {}
 
   reset() {
     this.frames = [];
@@ -70,22 +74,23 @@ export class Live {
   private reconcile(self: SelfState | null, speed: number) {
     this.custody = self?.[13] ?? 0;
     this.slip = self?.[14] ?? 0;
+    this.camp = self?.[17] ?? -1;
     // Somebody being led away has no say in it, so there is nothing to predict.
     if (!self || this.custody === 1) {
       this.me = null;
       this.pending = [];
       return;
     }
-    const [ack, x, z, h, stage, slot, t, armed, daze, goof, sprint, giggle, rest] = self;
+    const [ack, x, z, h, stage, slot, t, armed, daze, goof, sprint, giggle, rest, , , stamina, winded] = self;
     this.giggle = giggle;
     this.rest = rest;
     const before = this.me;
-    const me: Body = { ...makeBody(x, z, h, speed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint };
+    const me: Body = { ...makeBody(x, z, h, speed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint, stamina, winded: winded === 1 };
     this.pending = this.pending.filter((p) => p.seq > ack);
     let last = { x, z };
     for (const p of this.pending) {
       last = { x: me.x, z: me.z };
-      stepBody(this.world, me, p.dir);
+      stepBody(this.world, me, p.dir, p.run);
     }
     if (before) {
       // Keep drawing from where the character was, and let the difference fade out.
@@ -94,7 +99,10 @@ export class Live {
       if (Math.hypot(this.err.x, this.err.z) > 3) this.err = { x: 0, z: 0 };
       this.prev.x += me.x - before.x;
       this.prev.z += me.z - before.z;
-      if (!this.pending.length) me.moving = before.moving && me.stage === before.stage;
+      if (!this.pending.length) {
+        me.moving = before.moving && me.stage === before.stage;
+        me.running = before.running && me.moving;
+      }
     } else {
       this.prev = last;
       this.err = { x: 0, z: 0 };
@@ -103,17 +111,18 @@ export class Live {
   }
 
   /** Runs local prediction in fixed steps, sending exactly one input per step. */
-  advance(dt: number, dir: Dir, takePress: () => Press) {
+  advance(dt: number, dir: Dir, runKey: boolean, takePress: () => number) {
+    const run = runKey && this.sprint;
     this.carry = Math.min(this.carry + dt, DT * 6);
     while (this.carry >= DT) {
       this.carry -= DT;
       if (!this.me) continue;
       const seq = ++this.seq;
-      this.send(seq, dir, takePress());
-      this.pending.push({ seq, dir });
+      this.send(seq, dir, takePress() | (run ? RUN : 0));
+      this.pending.push({ seq, dir, run });
       if (this.pending.length > 90) this.pending.shift();
       this.prev = { x: this.me.x, z: this.me.z };
-      stepBody(this.world, this.me, dir);
+      stepBody(this.world, this.me, dir, run);
     }
     const fade = Math.exp(-dt * 11);
     this.err.x *= fade;

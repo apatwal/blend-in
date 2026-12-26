@@ -55,7 +55,7 @@ Set `region` in `render.yaml` to the one closest to your group before the first 
 What to expect from the free plan:
 
 - It goes to sleep after 15 minutes without traffic and takes about a minute to wake up.
-- It includes 5 GB of outbound data a month. A round uses about 28 MB per player per hour, so that is roughly 180 player-hours. Without a payment method on file, Render pauses the service when the allowance runs out. With one, it bills for the extra.
+- It includes 5 GB of outbound data a month. A round with 50 bots uses about 30 MB per player per hour, so that is roughly 170 player-hours. With 100 bots it is about 50 MB. Without a payment method on file, Render pauses the service when the allowance runs out. With one, it bills for the extra.
 
 Any host that runs Node or Docker and allows WebSockets works the same way:
 
@@ -94,6 +94,7 @@ Rooms live in memory. Restarting the server ends every game in progress. Run a s
 | Walk | `WASD` or arrow keys | `WASD` or arrow keys |
 | Act | `E` to sit, order, feed ducks… | Click a character, or `Space` to tag the marked one |
 | Also | `Space` to goof off | `Q` to switch between people nearby |
+| Run | Hold `Shift` | Hold `Shift` |
 | Zoom | Mouse wheel | Mouse wheel |
 
 | On a phone | Undercover | Detective |
@@ -101,6 +102,7 @@ Rooms live in memory. Restarting the server ends every game in progress. Run a s
 | Walk | Drag anywhere on the left | Drag anywhere on the left |
 | Act | **Do it** | Tap a character to mark them, then **Tag** |
 | Also | **Goof** | **Next** to switch between people nearby |
+| Run | Hold **Run** | Hold **Run** |
 | Zoom | Pinch | Pinch |
 
 Phones work upright or sideways. Sideways shows more of the square.
@@ -110,7 +112,11 @@ Phones work upright or sideways. Sideways shows more of the square.
 - **The detective wins** by catching everybody. **Undercover wins** when time runs out or the detective has no guesses left.
 - The next detective is whoever has done it least.
 
-**Goofing off.** Undercover players can jump about and pull a face for points, more if the detective is close. The detective hears it and gets a marker where it happened. The joker then has a couple of seconds of sprinting to get away and look ordinary again. NPCs never do this. Anyone who holds it in for about 45 seconds gets the giggles and does it anyway, for no points.
+**Goofing off.** Undercover players can jump about and pull a face for points, more if the detective is close. The detective hears it and gets a marker where it happened. The joker then has a couple of seconds of sprinting to get away and look ordinary again. NPCs never do this. Anyone who holds it in for about 45 seconds gets the giggles and does it anyway, for no points. Finishing an errand knocks the giggles bar down by half.
+
+**Running.** Everybody has a sprint bar that lasts 3 seconds and refills in 12. NPCs break into a run now and then too, so running doesn't prove anything.
+
+**Minimap.** Shows you, the detectives and your errands. It never shows other undercover players.
 
 ### Maps
 
@@ -120,22 +126,30 @@ The host picks the map in the lobby.
 - **South Brunswick High.** Get caught and you're off to **Manny's Room**.
   - The detective has to walk you there. You trail along behind, and slip away if it takes longer than 25 seconds.
   - A friend who is still free can let everybody out by pressing `E` at the door. NPCs peek in at that door too, so standing there proves nothing.
+  - If detectives hang around the door for more than 30 seconds in total while somebody is inside, Manny lets everyone out. Staying away winds the clock back down.
   - The detective wins by holding everybody at the same time. Undercover wins if anyone is still free when time runs out.
   - It is an unofficial tribute, not connected with the school.
 
-**Too easy or too hard?** The host can change all of this in the lobby:
+### Settings
+
+The host can change all of this in the lobby, and everything beyond the basics can be switched off.
 
 | Setting | Range | Makes it easier for the detective |
 |---|---|---|
-| Giggles get you after | 15–90 s, or never | Shorter |
-| NPCs in the square | 40–60 | Fewer |
-| Wrong guesses allowed | 1–10 | More |
 | Round length | 1–10 min | Longer |
+| Bots | 10–100 | Fewer |
+| Detectives | 1–4, sharing the wrong guesses. At least one player always stays undercover | More |
+| Wrong guesses | 1–10 | More |
+| Giggles after | 15–90 s, or never | Shorter |
+| Errands calm giggles | On or off | Off |
+| Sprinting | On or off | |
+| Minimap | On or off | Off |
+| Jail camping limit | 15–60 s, or none. South Brunswick High only | None |
 
 | Points | |
 |---|---|
 | Undercover | 25 per errand, 50 for the full list, 100 for not being caught, 15 for goofing off (30 near the detective), 40 per friend let out of Manny's Room |
-| Detective | 60 per catch, 100 for catching everyone, 10 per spare guess |
+| Detective | 60 per catch, 100 for catching everyone, 10 per spare guess. With several detectives, catches are your own and the rest is shared |
 
 **If someone drops out,** their character carries on by itself so nobody can tell. They get it back if they return within 30 seconds, and after that it stays on as a real NPC. If the detective is gone for 30 seconds, the round is called off with no points. Anyone who joins mid-round watches until the next one.
 
@@ -152,11 +166,11 @@ client/   net.ts     connection and state
           ui/        React screens
 ```
 
-The server decides everything: positions, collisions, objectives, tags, the clock and scores. Clients send only "this direction", "interact" and "goof off".
+The server decides everything: positions, collisions, objectives, tags, the clock and scores. Clients send only "this direction", "run", "interact" and "goof off".
 
 **What network traffic gives away.** Every client gets the same snapshot, in which a character is an id, an activity, a facing and a position. Ids are shuffled every round, and the only person told which character is yours is you. Goofing off is a giveaway on purpose. A detective who modified their browser could keep following that character by its id until the round ends.
 
-**Why movement doesn't give you away.** NPCs steer by pressing the same virtual keys as players: eight directions, one speed, one "interact" button with the same range and timing.
+**Why movement doesn't give you away.** NPCs steer by pressing the same virtual keys as players: eight directions, the same walking speed and sprint bar, and one "interact" button with the same range and timing.
 
 Your own character moves immediately and is corrected if the server disagrees. Everyone else is drawn 130 ms in the past so they glide between updates.
 

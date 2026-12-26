@@ -15,9 +15,19 @@ export class Brain {
   private dir: Dir = 0;
   private stuck = 0;
   private wantsE = false;
+  /** Seconds left of being in a hurry. */
+  private hurry = 0;
 
   constructor(firstWait = rand(0, 5)) {
     this.timer = firstWait;
+  }
+
+  /** Whether the run key is held. Late for something, or just feeling like it. */
+  runs(b: Body): boolean {
+    this.hurry = Math.max(0, this.hurry - DT);
+    if (this.mode !== 'walk') this.hurry = 0;
+    else if (!this.hurry && !b.winded && b.stamina > 2 && Math.random() < 0.05 * DT) this.hurry = rand(0.6, 2.6);
+    return this.hurry > 0;
   }
 
   think(b: Body, town: Town): { dir: Dir; interact: boolean } {
@@ -177,7 +187,8 @@ export class Town {
   gone = new Set<number>();
   private readonly owner: Int16Array;
 
-  constructor(readonly world: World, count: number) {
+  /** `runs`: whether anybody here ever breaks into a run. */
+  constructor(readonly world: World, count: number, private readonly runs = false) {
     this.owner = new Int16Array(world.slots.length).fill(-1);
     for (let i = 0; i < count; i++) {
       let p = world.nav.randomPoint();
@@ -211,11 +222,11 @@ export class Town {
   }
 
   /** Moves one body. Returns the activity it completed on this tick, if any. */
-  drive(i: number, dir: Dir, interact: boolean): Kind | null {
+  drive(i: number, dir: Dir, interact: boolean, run = false): Kind | null {
     const b = this.bodies[i];
     if (interact) this.interact(i);
     const { slot } = b;
-    const done = stepBody(this.world, b, dir);
+    const done = stepBody(this.world, b, dir, run && this.runs);
     if (slot >= 0 && b.slot < 0) this.owner[slot] = -1;
     return done ? this.world.slots[slot].kind : null;
   }
@@ -225,7 +236,7 @@ export class Town {
       const brain = this.brains[i];
       if (!brain || this.gone.has(i)) continue;
       const { dir, interact } = brain.think(this.bodies[i], this);
-      this.drive(i, dir, interact);
+      this.drive(i, dir, interact, this.runs && brain.runs(this.bodies[i]));
     }
   }
 
@@ -236,6 +247,7 @@ export class Town {
       const a = this.bodies[i];
       if (a.stage !== Stage.Free || this.gone.has(i)) continue;
       const min = BODY_RADIUS * (a.moving ? 1.7 : 1.35);
+      const { x, z } = a;
       let pushed = false;
       for (let j = 0; j < n; j++) {
         if (i === j || this.gone.has(j)) continue;
@@ -253,7 +265,7 @@ export class Town {
         a.z += (nz + nx * 0.7) * amount;
         pushed = true;
       }
-      if (pushed) this.world.collide(a);
+      if (pushed) this.world.settle(a, x, z);
     }
   }
 }

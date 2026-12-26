@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type { RoomState } from '../shared/protocol';
 import { lobby, playing, until } from './harness';
+
+/** Room state without the detectives, whose characters are public knowledge. No other character may be in it. */
+const withoutDetectives = (r: RoomState) => JSON.stringify({ ...r, round: r.round && { ...r.round, detectives: [] } });
 
 describe('a round over the network', () => {
   it('gives each player only what they may know', async () => {
@@ -22,13 +26,15 @@ describe('a round over the network', () => {
       for (const [name, data] of c.log) {
         if (name === 'role') continue;
         expect(['room', 'reveal', 'event']).toContain(name);
-        const text = JSON.stringify(data) ?? '';
+        const room = name === 'room' ? (data as RoomState) : null;
+        for (const d of room?.round?.detectives ?? []) expect(under.map((u) => u.role.entity)).not.toContain(d.entity);
+        const text = room ? withoutDetectives(room) : (JSON.stringify(data) ?? '');
         expect(text).not.toContain('"entity"');
         expect(text).not.toContain('objective');
       }
     }
     expect(Object.keys(det.room.players[0]).sort()).toEqual(['connected', 'detectiveCount', 'id', 'name', 'ready', 'score', 'status']);
-    expect(Object.keys(det.room.round!).sort()).toEqual(['cleared', 'detectiveEntity', 'detectiveId', 'guessesLeft', 'map', 'number', 'outfit', 'prisoners', 'undercoverLeft']);
+    expect(Object.keys(det.room.round!).sort()).toEqual(['cleared', 'detectives', 'guessesLeft', 'map', 'number', 'outfit', 'prisoners', 'undercoverLeft']);
   });
 
   it('plays to a detective win, then replays with a new detective and running scores', async () => {
@@ -40,7 +46,7 @@ describe('a round over the network', () => {
     await until(() => !det.at(target), 'caught character to vanish');
     // The spectator learns nothing about who is left.
     expect(under[0].role.entity).toBeNull();
-    expect(JSON.stringify(under[0].room)).not.toContain('"entity"');
+    expect(withoutDetectives(under[0].room)).not.toContain('"entity"');
     expect(await det.hunt(under[1].role.entity!)).toEqual({ ok: true });
     await until(() => list.every((c) => c.reveal), 'reveal');
     expect(det.reveal!.outcome).toBe('detective');
@@ -54,7 +60,7 @@ describe('a round over the network', () => {
     await until(() => list.every((c) => c.room.round?.number === 2 && c.room.phase === 'playing'), 'round 2');
     expect(det.reveal).toBeNull();
     expect(det.role.role).toBe('undercover');
-    expect(det.room.round!.detectiveId).not.toBe(det.seat.playerId);
+    expect(det.room.round!.detectives[0].id).not.toBe(det.seat.playerId);
     expect(det.room.players.find((p) => p.id === det.seat.playerId)!.score).toBe(score);
   }, 60_000);
 });

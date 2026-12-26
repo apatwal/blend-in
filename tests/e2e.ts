@@ -161,12 +161,29 @@ class Tab {
     await this.page.waitForTimeout(120);
     await this.act();
   }
+  /** Metres covered in half a second of heading for somewhere, running or not. */
+  async pace(running: boolean, towards: { x: number; z: number }) {
+    const spot = async () => { const v = await this.view(); return v.entities.find((e) => e.id === v.me)!; };
+    const box = running && this.fingers ? (await this.page.locator('.pad .run').boundingBox())! : null;
+    if (box) await this.fingers!.press(5, box.x + box.width / 2, box.y + box.height / 2);
+    else if (running) await this.page.keyboard.down('Shift');
+    const a = await spot();
+    await this.steer(1 + (((Math.round(Math.atan2(towards.z - a.z, towards.x - a.x) / (Math.PI / 4)) % 8) + 8) % 8));
+    await this.page.waitForTimeout(150);
+    const [b, t] = [await spot(), Date.now()];
+    await this.page.waitForTimeout(500);
+    const [c, u] = [await spot(), Date.now()];
+    await this.steer(0);
+    if (box) await this.fingers!.lift(5);
+    else if (running) await this.page.keyboard.up('Shift');
+    return (Math.hypot(c.x - b.x, c.z - b.z) / (u - t)) * 1000;
+  }
   /** Fails if a panel leaves the screen or covers another. */
   async tidy(where: string) {
     const bad = await this.page.evaluate(() => {
       const out: string[] = [];
       if (document.documentElement.scrollWidth > innerWidth) out.push('page scrolls sideways');
-      const seen = ['.hud .timer', '.hud .card', '.corner', '.pad', '.action > *', '.briefing', '.stick', '.roster', '.sign']
+      const seen = ['.hud .timer', '.hud .card', '.corner', '.pad', '.action > *', '.briefing', '.stick', '.roster', '.sign', '.minimap', '.stamina']
         .flatMap((s) => [...document.querySelectorAll(s)].map((e) => ({ s, r: e.getBoundingClientRect() })))
         .filter(({ r }) => r.width > 0);
       for (const { s, r } of seen) if (r.left < -1 || r.right > innerWidth + 1 || (s !== '.sign' && (r.top < -1 || r.bottom > innerHeight + 1))) out.push(`${s} is off screen`);
@@ -240,6 +257,24 @@ async function mixedRoom(chrome: Browser, safari: Browser) {
   await runErrand(a);
   await a.shot('undercover');
   say('mixed', 'walked with WASD and finished an errand with E');
+
+  // Running, on the open plaza where nothing is in the way.
+  await b.walk(() => ({ x: -10, z: 3.6 }), 1);
+  const walking = await b.pace(false, { x: 10, z: 3.6 });
+  await b.walk(() => ({ x: -10, z: 3.6 }), 1);
+  const running = await b.pace(true, { x: 10, z: 3.6 });
+  assert.ok(running > walking * 1.4, `Shift runs (${walking.toFixed(1)} → ${running.toFixed(1)} m/s)`);
+  assert.ok(await b.page.locator('.stamina:not(.full)').count(), 'running uses up the bar');
+  const red = await b.page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>('.minimap')!;
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] > 235 && Math.abs(d[i + 1] - 106) < 14 && Math.abs(d[i + 2] - 74) < 14 && d[i + 3] > 240) n++;
+    return n;
+  });
+  assert.ok(red > 8, 'the detective is on the minimap');
+  await b.shot('sprint');
+  say('mixed', `${b.name} ran at ${running.toFixed(1)} m/s with Shift; the detective shows on the minimap`);
 
   // Goofing off: everybody sees the face, and the detective gets a marker.
   await b.page.mouse.move(640, 500);
@@ -342,6 +377,28 @@ async function tabRoom(chrome: Browser) {
   await host.sees('100 pts');
   assert.equal(await host.page.locator('.players li').count(), 4);
   say('tabs', 'back in the lobby with scores and the new player');
+
+  // Two detectives, with the extras switched off.
+  await host.click('Raise: Detectives');
+  for (const name of ['Sprinting', 'Minimap']) await host.page.getByRole('switch', { name }).click();
+  await host.tidy('settings');
+  await host.shot('settings');
+  await Promise.all(tabs.slice(1).map((t) => t.click('I’m ready')));
+  await tabs[1].page.getByText('Off').nth(1).waitFor();
+  await host.click('Start the round');
+  await Promise.all(tabs.map((t) => t.sees(/You’re a detective|You’re undercover/)));
+  const duty = await Promise.all(tabs.map((t) => t.has('You’re a detective')));
+  assert.equal(duty.filter(Boolean).length, 2, 'two detectives');
+  const pair = tabs.filter((_, i) => duty[i]);
+  assert.ok(await pair[0].has(`You’re working with ${pair[1].name}.`));
+  await pair[0].sees('The case');
+  await pair[0].crowded();
+  assert.equal(await host.page.locator('.minimap, .stamina').count(), 0);
+  const seen = await pair[0].view();
+  assert.ok(seen.entities.some((e) => e.id === seen.me), 'on the scene');
+  await pair[0].page.waitForTimeout(600);
+  await pair[0].shot('two-detectives');
+  say('tabs', `${pair[0].name} and ${pair[1].name} hunted together, without sprinting or a minimap`);
 }
 
 /** Three phones: layouts either way up, walking stick, two-finger input, tap to mark, pinch, app switching. */
@@ -392,6 +449,15 @@ async function phoneRoom(chrome: Browser, safari: Browser) {
   await b.shot('phone-goof');
   await b.page.waitForTimeout(1600);
   say('phones', `${b.name} goofed off with the button`);
+
+  // Goofing off comes with a free run; let it wear off, and find somewhere with nothing in the way.
+  await b.page.waitForTimeout(1500);
+  await b.walk(() => ({ x: -10, z: 3.6 }), 1);
+  const slow = await b.pace(false, { x: 10, z: 3.6 });
+  await b.walk(() => ({ x: -10, z: 3.6 }), 1);
+  const quick = await b.pace(true, { x: 10, z: 3.6 });
+  assert.ok(quick > slow * 1.4, `Run runs (${slow.toFixed(1)} → ${quick.toFixed(1)} m/s)`);
+  say('phones', `${b.name} held Run: ${slow.toFixed(1)} → ${quick.toFixed(1)} m/s`);
 
   // Pinching out brings the square closer.
   const { width: w, height: h } = b.page.viewportSize()!;
@@ -464,7 +530,7 @@ async function schoolRoom(chrome: Browser) {
   await tabs[1].sees('South Brunswick High');
   await tabs[0].page.waitForTimeout(600);
   await tabs[0].shot('school-lobby');
-  await tabs[2].tidy('school lobby');
+  await Promise.all(tabs.map((t) => t.tidy('school lobby')));
   await tabs[2].shot('school-lobby-phone');
   await tabs[0].click('Start the round');
   const { det, under: [a, b] } = await roles(tabs);

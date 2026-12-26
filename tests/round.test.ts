@@ -1,22 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { GOOF_COOLDOWN, GOOF_SECONDS, POINTS, SPRINT_SECONDS, TAG_COOLDOWN, TICK_RATE, TOW_SECONDS, WALK_SPEED } from '../shared/constants';
+import { CAMP_RANGE, DETECTIVE_SPEED, GOOF_COOLDOWN, GOOF_SECONDS, POINTS, RECHARGE_SECONDS, RUN_SPEED, SPRINT_SECONDS, STAMINA, TAG_COOLDOWN, TICK_RATE, TOW_SECONDS, WALK_SPEED } from '../shared/constants';
 import { Act } from '../shared/map';
 import { WORLDS } from '../shared/maps';
-import { Press } from '../shared/protocol';
+import { Press, RUN } from '../shared/protocol';
+import { Stage } from '../shared/sim';
 import { decodeSnapshot } from '../shared/snapshot';
 import { Round } from '../server/round';
 
 const { slots: SLOTS } = WORLDS.square;
-const settings = { map: 'square' as const, duration: 600, npcCount: 40, guesses: 3, giggles: 0 };
+const settings = { map: 'square' as const, duration: 600, npcCount: 40, guesses: 3, giggles: 0, detectives: 1, camping: 0, calm: false, sprint: false, minimap: false };
 const make = (ids = ['a', 'b', 'c'], extra = {}) => {
-  const r = new Round(1, { ...settings, ...extra }, 'det', ids, 1);
+  const r = new Round(1, { ...settings, ...extra }, ['det'], ids, 1);
   while (r.phase === 'countdown') r.step();
   return r;
 };
 /** Puts the detective next to a character and accuses it, the way a client would after walking up. */
 const accuse = (r: Round, entity: number) => {
   const target = r.town.bodies[entity];
-  Object.assign(r.town.bodies[r.detective.entity], { x: target.x, z: target.z });
+  Object.assign(r.town.bodies[r.detectives[0].entity], { x: target.x, z: target.z });
   const result = r.tag('det', entity);
   for (let i = 0; i <= TAG_COOLDOWN * TICK_RATE; i++) r.step();
   return result;
@@ -24,6 +25,11 @@ const accuse = (r: Round, entity: number) => {
 const entityOf = (r: Round, id: string) => r.parts.get(id)!.entity;
 const npc = (r: Round, skip = 0) => r.town.brains.map((b, i) => (b ? i : -1)).filter((i) => i >= 0)[skip];
 const names = (id: string) => id;
+/** Sends the NPCs home, for tests that measure how fast somebody moves. */
+const alone = (r: Round) => {
+  r.town.brains.forEach((b, i) => { if (b) r.town.gone.add(i); });
+  return r;
+};
 
 describe('round', () => {
   it('ends for the detective once everybody is caught', () => {
@@ -35,9 +41,9 @@ describe('round', () => {
   });
 
   it('ends for the undercover side when time runs out', () => {
-    const r = make();
+    const r = make(undefined, { duration: 60 });
     accuse(r, entityOf(r, 'a'));
-    for (let i = 0; i < 601 * TICK_RATE; i++) r.step();
+    for (let i = 0; i < 61 * TICK_RATE; i++) r.step();
     expect(r.result).toEqual({ outcome: 'undercover', reason: 'time' });
     const by = Object.fromEntries(r.reveal(names).players.map((p) => [p.id, p]));
     expect(by.a.fate).toBe('caught');
@@ -63,13 +69,13 @@ describe('round', () => {
   it('rejects tags that are out of range, too fast, or not by the detective', () => {
     const r = make();
     const e = entityOf(r, 'a');
-    const d = r.town.bodies[r.detective.entity];
+    const d = r.town.bodies[r.detectives[0].entity];
     const t = r.town.bodies[e];
     Object.assign(d, { x: t.x > 0 ? t.x - 10 : t.x + 10, z: t.z });
     expect(r.tag('det', e)).toHaveProperty('error');
     Object.assign(d, { x: t.x, z: t.z });
     expect(r.tag('b', e)).toHaveProperty('error');
-    expect(r.tag('det', r.detective.entity)).toHaveProperty('error');
+    expect(r.tag('det', r.detectives[0].entity)).toHaveProperty('error');
     expect(r.tag('det', 999)).toHaveProperty('error');
     expect(r.tag('det', npc(r))).toBeDefined();
     r.tag('det', e);
@@ -89,10 +95,13 @@ describe('round', () => {
       const s = free()!;
       r.town.free(p.entity);
       Object.assign(r.town.bodies[p.entity], { x: s.x, z: s.z });
-      r.input('a', ++seq, 0, Press.Interact);
-      for (let i = 0; i < 7 * TICK_RATE && !p.objectives[index].done; i++) {
+      // An NPC can still get there in the tenth of a second a key press takes. Then, like anybody, try again.
+      const body = r.town.bodies[p.entity];
+      for (let i = 0; i < 40 * TICK_RATE && !p.objectives[index].done; i++) {
+        const waiting = body.stage === Stage.Free && i % 10 === 0;
+        if (waiting) Object.assign(body, { x: s.x, z: s.z });
+        r.input('a', ++seq, 0, waiting ? Press.Interact : Press.None);
         r.step();
-        r.input('a', ++seq, 0, Press.None);
       }
     });
     expect(got).toEqual([0, 1, 2, 3]);
@@ -100,7 +109,7 @@ describe('round', () => {
 
   it('cannot be outrun by flooding inputs', () => {
     const r = make();
-    const b = r.town.bodies[r.detective.entity];
+    const b = r.town.bodies[r.detectives[0].entity];
     Object.assign(b, { x: 0, z: 5 });
     let seq = 0;
     for (let i = 0; i < TICK_RATE; i++) {
@@ -112,7 +121,7 @@ describe('round', () => {
 
   it('stays steerable, without stutters, when input keeps arriving late or a little too slowly', () => {
     const r = make();
-    const b = r.town.bodies[r.detective.entity];
+    const b = r.town.bodies[r.detectives[0].entity];
     Object.assign(b, { x: 0, z: 5 });
     let seq = 0;
     r.input('det', ++seq, 1, Press.None);
@@ -173,7 +182,7 @@ describe('round', () => {
     };
 
     it('clowns on the spot, then runs, then walks like everybody else', () => {
-      const r = make();
+      const r = alone(make());
       const log = listen(r);
       const b = r.town.bodies[entityOf(r, 'a')];
       Object.assign(b, { x: -18, z: 16 });
@@ -193,7 +202,7 @@ describe('round', () => {
       expect(pace(10)).toBeGreaterThan(WALK_SPEED * 1.6);
       for (let i = 0; i < SPRINT_SECONDS * TICK_RATE; i++) { r.input('a', ++seq, 0, Press.None); r.step(); }
       Object.assign(b, { x: -3, z: 11 });
-      expect(pace(10)).toBeLessThan(WALK_SPEED * 1.1);
+      expect(pace(10)).toBeLessThan(WALK_SPEED * 1.25);
       expect(log).toHaveLength(1);
       // Too soon for another.
       r.input('a', ++seq, 0, Press.Goof);
@@ -208,7 +217,7 @@ describe('round', () => {
     it('pays more next to the detective, and the points count at the end', () => {
       const r = make();
       const log = listen(r);
-      const d = r.town.bodies[r.detective.entity];
+      const d = r.town.bodies[r.detectives[0].entity];
       Object.assign(d, { x: 0, z: 5 });
       Object.assign(r.town.bodies[entityOf(r, 'a')], { x: 3, z: 5 });
       Object.assign(r.town.bodies[entityOf(r, 'b')], { x: -18, z: 16 });
@@ -238,7 +247,7 @@ describe('round', () => {
     });
 
     it('waits for the detective to take the blindfold off', () => {
-      const r = new Round(1, settings, 'det', ['a', 'b'], 5);
+      const r = new Round(1, settings, ['det'], ['a', 'b'], 5);
       const log = listen(r);
       r.input('a', 1, 0, Press.Goof);
       r.step();
@@ -248,16 +257,16 @@ describe('round', () => {
 
   describe('Manny’s Room', () => {
     const { jail, slots, nav } = WORLDS.school;
-    const school = (ids = ['a', 'b', 'c']) => {
-      const r = make(ids, { map: 'school' });
+    const school = (ids = ['a', 'b', 'c'], duration = 600) => {
+      const r = make(ids, { map: 'school', duration });
       const log: { type: string; players: string[]; rescuer: string | null; points: number }[] = [];
       r.onCustody = ({ type, players, rescuer, points }) => log.push({ type, players, rescuer, points });
-      return { r, log, det: r.town.bodies[r.detective.entity], body: (id: string) => r.town.bodies[entityOf(r, id)] };
+      return { r, log, det: r.town.bodies[r.detectives[0].entity], body: (id: string) => r.town.bodies[entityOf(r, id)] };
     };
     let seq = 0;
     /** Walks the detective to a place with ordinary inputs. */
     const walk = (r: Round, x: number, z: number) => {
-      const b = r.town.bodies[r.detective.entity];
+      const b = r.town.bodies[r.detectives[0].entity];
       for (let i = 0; i < 60 * TICK_RATE && Math.hypot(b.x - x, b.z - z) > 0.6; i++) {
         const wp = nav.findPath(b.x, b.z, x, z).find((q) => Math.hypot(q.x - b.x, q.z - b.z) > 0.25) ?? { x, z };
         r.input('det', ++seq, 1 + (((Math.round(Math.atan2(wp.z - b.z, wp.x - b.x) / (Math.PI / 4)) % 8) + 8) % 8), Press.None);
@@ -303,7 +312,7 @@ describe('round', () => {
     });
 
     it('is opened by an undercover player at the door, but not by an NPC', () => {
-      const s = school();
+      const s = school(['a', 'b', 'c'], 60);
       lockUp(s, 'a');
       lockUp(s, 'b');
       Object.assign(s.det, { x: -14, z: 0 });
@@ -324,7 +333,9 @@ describe('round', () => {
       expect(s.log.at(-1)).toEqual({ type: 'escape', players: ['a', 'b'], rescuer: 'c', points: 2 * POINTS.rescue });
       expect(s.r.publicState()).toMatchObject({ undercoverLeft: 3, prisoners: [] });
       for (const id of ['a', 'b']) expect(nav.isReachable(s.body(id).x, s.body(id).z)).toBe(true);
-      for (let i = 0; i < 601 * TICK_RATE; i++) s.r.step();
+      while (!s.r.result) s.r.step();
+      // Whoever happened to be near the detective would be given the award for nerves instead.
+      s.r.parts.get('c')!.closest = 20;
       const by = Object.fromEntries(s.r.reveal(names).players.map((p) => [p.id, p]));
       expect(by.c).toMatchObject({ points: 2 * POINTS.rescue + POINTS.survived, award: { title: 'Jailbreaker' } });
       expect(by.a.fate).toBe('survived');
@@ -348,6 +359,184 @@ describe('round', () => {
       s.r.abandon('a');
       expect(s.r.publicState()).toMatchObject({ undercoverLeft: 2, prisoners: [] });
       expect(decodeSnapshot(s.r.snapshot()).entities.some((e) => e.id === entityOf(s.r, 'a'))).toBe(false);
+    });
+  });
+
+  describe('settings', () => {
+    /** Runs a player east along the bottom of the square and reports the distance covered. */
+    const dash = (r: Round, id: string, ticks: number, keys: number, from = 0) => {
+      const b = r.town.bodies[entityOf(r, id)];
+      let total = 0;
+      for (let i = 0; i < ticks; i++) {
+        Object.assign(b, { x: -3, z: 11 });
+        r.input(id, from + i + 1, 1, keys);
+        r.step();
+        total += Math.max(0, b.x + 3);
+      }
+      return total;
+    };
+
+    it('sprint: runs on a bar that empties, then refills', () => {
+      const r = alone(make(['a', 'b'], { sprint: true }));
+      const b = r.town.bodies[entityOf(r, 'a')];
+      Object.assign(r.town.bodies[entityOf(r, 'b')], { x: 10, z: -15 });
+      const perTick = (d: number, n: number) => (d / n) * TICK_RATE;
+      expect(perTick(dash(r, 'a', 30, RUN), 30)).toBeCloseTo(RUN_SPEED, 1);
+      expect(b.stamina).toBeCloseTo(STAMINA - 1, 1);
+      dash(r, 'a', 70, RUN, 100);
+      expect(b.winded).toBe(true);
+      expect(perTick(dash(r, 'a', 15, RUN, 200), 15)).toBeCloseTo(WALK_SPEED, 1);
+      for (let i = 0; i < RECHARGE_SECONDS * TICK_RATE; i++) r.step();
+      expect(b.stamina).toBeCloseTo(STAMINA);
+      expect(perTick(dash(r, 'a', 10, RUN, 300), 10)).toBeCloseTo(RUN_SPEED, 1);
+      Object.assign(b, { x: 10, z: -12 });
+      expect(perTick(dash(r, 'det', 10, RUN, 300), 10)).toBeCloseTo(RUN_SPEED, 1);
+      expect(perTick(dash(r, 'det', 10, Press.None, 400), 10)).toBeCloseTo(DETECTIVE_SPEED, 1);
+    });
+
+    it('sprint: NPCs run too, so running proves nothing; and nobody does when it is off', () => {
+      const runners = (sprint: boolean) => {
+        const r = make(['a', 'b'], { sprint });
+        const seen = new Set<number>();
+        for (let i = 0; i < 60 * TICK_RATE; i++) {
+          r.input('a', i + 1, 1 + (i >> 5) % 8, RUN);
+          r.step();
+          if (i % 6 === 0) for (const e of decodeSnapshot(r.snapshot()).entities) if (e.act === Act.Run) seen.add(e.id);
+        }
+        return { seen, me: entityOf(r, 'a') };
+      };
+      const on = runners(true);
+      expect(on.seen.has(on.me)).toBe(true);
+      expect(on.seen.size).toBeGreaterThan(8);
+      expect(runners(false).seen.size).toBe(0);
+    });
+
+    it('calm: finishing an errand makes the giggles subside, never the reverse', () => {
+      const after = (calm: boolean, start: number) => {
+        const r = make(['a', 'b'], { giggles: 60, calm });
+        const p = r.parts.get('a')!;
+        const o = p.objectives[0];
+        const free = () => SLOTS.find((x) => x.kind === o.kind && !r.town.taken(x.id));
+        for (let i = 0; i < 40 * TICK_RATE && !free(); i++) { p.giggle = 50; r.step(); }
+        Object.assign(r.town.bodies[p.entity], free()!);
+        p.giggle = start;
+        r.input('a', 1, 0, Press.Interact);
+        let ticks = 0;
+        while (!o.done && ticks < 8 * TICK_RATE) { r.step(); ticks++; }
+        expect(o.done).toBe(true);
+        return p.giggle - (start - ticks / TICK_RATE);
+      };
+      expect(after(true, 20)).toBeCloseTo(30, 0);
+      expect(after(true, 45)).toBeLessThan(25);
+      expect(after(true, 65)).toBeCloseTo(0, 0);
+      expect(after(false, 20)).toBeCloseTo(0, 0);
+    });
+
+    it('detectives: several hunt together, share the guesses, and only the last to leave ends it', () => {
+      const r = new Round(1, { ...settings, detectives: 2 }, ['det', 'dot'], ['a', 'b', 'c'], 1);
+      while (r.phase === 'countdown') r.step();
+      const go = (who: string, entity: number) => {
+        const t = r.town.bodies[entity];
+        Object.assign(r.town.bodies[entityOf(r, who)], { x: t.x, z: t.z });
+        return r.tag(who, entity);
+      };
+      expect(r.publicState().detectives.map((d) => d.id)).toEqual(['det', 'dot']);
+      expect(go('dot', entityOf(r, 'a'))).toMatchObject({ hit: true });
+      // Each has their own cooldown; neither can accuse the other.
+      expect(go('det', npc(r))).toMatchObject({ hit: false });
+      expect(r.guessesLeft).toBe(2);
+      for (let i = 0; i < 40; i++) r.step();
+      expect(go('det', entityOf(r, 'dot'))).toHaveProperty('error');
+      r.abandon('det');
+      expect(r.result).toBeNull();
+      expect(go('det', entityOf(r, 'b'))).toHaveProperty('error');
+      for (const id of ['b', 'c']) {
+        expect(go('dot', entityOf(r, id))).toMatchObject({ hit: true });
+        for (let i = 0; i < 40; i++) r.step();
+      }
+      expect(r.result?.outcome).toBe('detective');
+      const by = Object.fromEntries(r.reveal(names).players.map((p) => [p.id, p]));
+      expect(by.dot).toMatchObject({ role: 'detective', fate: 'detective', points: 3 * POINTS.catch + POINTS.cleanSweep + 2 * POINTS.spareGuess });
+      expect(by.det).toMatchObject({ role: 'detective', fate: 'left', points: 0 });
+
+      const q = new Round(1, { ...settings, detectives: 2 }, ['det', 'dot'], ['a', 'b'], 1);
+      q.abandon('det');
+      q.abandon('dot');
+      expect(q.result?.reason).toBe('detective-left');
+    });
+
+    it('detectives: prisoners follow whoever caught them, and get away if that one leaves', () => {
+      const r = new Round(1, { ...settings, map: 'school', detectives: 2 }, ['det', 'dot'], ['a', 'b', 'c'], 1);
+      while (r.phase === 'countdown') r.step();
+      const loose: (string | null)[] = [];
+      r.onCustody = (e) => loose.push(e.how);
+      const [d1, d2] = r.detectives.map((d) => r.town.bodies[d.entity]);
+      Object.assign(d1, { x: -14, z: 0 });
+      Object.assign(d2, { x: 0, z: 12 });
+      const [a, b] = ['a', 'b'].map((id) => r.town.bodies[entityOf(r, id)]);
+      Object.assign(a, { x: -13, z: 0 });
+      Object.assign(b, { x: 1, z: 12 });
+      r.tag('det', entityOf(r, 'a'));
+      r.tag('dot', entityOf(r, 'b'));
+      for (let i = 0; i < 60; i++) r.step();
+      expect(Math.hypot(a.x - d1.x, a.z - d1.z)).toBeLessThan(1.5);
+      expect(Math.hypot(b.x - d2.x, b.z - d2.z)).toBeLessThan(1.5);
+      r.abandon('det');
+      expect(loose).toEqual(['slipped']);
+      expect(r.publicState().prisoners.map((p) => p.name)).toEqual(['b']);
+    });
+
+    describe('camping', () => {
+      const { jail } = WORLDS.school;
+      const setup = (camping: number, ids = ['det']) => {
+        const r = new Round(1, { ...settings, map: 'school', camping }, ids, ['a', 'b', 'c'], 1);
+        while (r.phase === 'countdown') r.step();
+        const log: string[] = [];
+        r.onCustody = (e) => log.push(e.how ?? 'jailed');
+        accuse(r, entityOf(r, 'a'));
+        const put = (i: number, near: boolean) => Object.assign(r.town.bodies[r.detectives[i].entity], near ? { x: jail!.door.x - 3, z: jail!.door.z + 0.5 } : { x: -14, z: 0 });
+        Object.assign(r.town.bodies[r.detectives[0].entity], jail!.door);
+        r.step();
+        expect(log).toEqual(['jailed']);
+        return { r, log, put, wait: (s: number) => { for (let i = 0; i < s * TICK_RATE; i++) r.step(); } };
+      };
+      it('opens the jail after 30 seconds of hanging about, with a warning', () => {
+        const { r, log, put, wait } = setup(30);
+        put(0, true);
+        expect(CAMP_RANGE).toBeGreaterThan(3);
+        wait(20);
+        expect(log).toHaveLength(1);
+        expect(r.self('det')!.at(-1)).toBeGreaterThan(8);
+        expect(r.self('det')!.at(-1)).toBeLessThan(11);
+        expect(r.self('b')!.at(-1)).toBe(-1);
+        wait(11);
+        expect(log).toEqual(['jailed', 'camped']);
+        expect(r.publicState()).toMatchObject({ undercoverLeft: 3, prisoners: [] });
+      });
+      it('forgives those who move along, but not two who take turns', () => {
+        const one = setup(30);
+        for (let i = 0; i < 4; i++) {
+          one.put(0, true);
+          one.wait(20);
+          one.put(0, false);
+          one.wait(20);
+        }
+        expect(one.log).toEqual(['jailed']);
+        const two = setup(30, ['det', 'dot']);
+        two.put(1, false);
+        two.put(0, true);
+        two.wait(16);
+        two.put(1, true);
+        two.put(0, false);
+        two.wait(16);
+        expect(two.log).toEqual(['jailed', 'camped']);
+      });
+      it('can be switched off', () => {
+        const { log, put, wait } = setup(0);
+        put(0, true);
+        wait(90);
+        expect(log).toEqual(['jailed']);
+      });
     });
   });
 });

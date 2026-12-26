@@ -135,6 +135,18 @@ function strike(p: Float32Array, act: Act, s: number, stride: number, beat: numb
       p[P.lean] = 0.07;
       break;
     }
+    case Act.Run: {
+      const c = Math.sin(stride);
+      p[P.legL] = c * 1.05;
+      p[P.legR] = -c * 1.05;
+      p[P.lx] = -c * 1.15 - 0.5;
+      p[P.rx] = c * 1.15 - 0.5;
+      p[P.lift] = Math.abs(Math.cos(stride)) * 0.13;
+      p[P.roll] = c * 0.06;
+      p[P.lean] = 0.26;
+      p[P.nod] = -0.12;
+      break;
+    }
     case Act.Idle:
       // Glance around now and then.
       p[P.look] = Math.sin(s * 0.55 + beat * 3) > 0.35 ? Math.sin(s * 0.9 + beat) * 0.7 : 0;
@@ -308,7 +320,7 @@ export class People {
         p.since = now;
       }
       const moved = Math.hypot(e.x - p.x, e.z - p.z);
-      if (e.act === Act.Walk) {
+      if (e.act === Act.Walk || e.act === Act.Run) {
         const before = Math.floor(p.stride / Math.PI);
         p.stride += Math.min(moved, WALK_SPEED * 2 * dt) * 4.4;
         if (Math.floor(p.stride / Math.PI) !== before) this.onStep(e.id);

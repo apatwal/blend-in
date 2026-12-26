@@ -105,7 +105,7 @@ socket.on('objective', (index) => {
   setState({ role: { ...role, objectives: role.objectives.map((o, i) => (i === index ? { ...o, done: true } : o)) } });
   sound.objective();
 });
-const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+export const joinNames = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 socket.on('rescued', (points) => toast(`+${points} for the rescue. Now scatter!`, 'good'));
 socket.on('goofed', (points) => {
   toast(points ? `+${points} for cheek. Now run!` : 'You cracked up! Run!', points ? 'good' : 'bad');
@@ -122,10 +122,10 @@ socket.on('event', (e) => {
   if (e.type === 'notice') toast(e.text);
   else if (e.type === 'goof') sound.goof(getState().role.role === 'detective');
   else if (e.type === 'jailed') {
-    toast(`${list(e.names)} ${e.names.length > 1 ? 'are' : 'is'} in Manny’s Room.`);
+    toast(`${joinNames(e.names)} ${e.names.length > 1 ? 'are' : 'is'} in Manny’s Room.`);
     sound.locked();
   } else if (e.type === 'escape') {
-    toast(e.rescued ? `Jailbreak! ${list(e.names)} got out!` : `${list(e.names)} slipped away!`, getState().role.role === 'detective' ? 'bad' : 'good');
+    toast(e.how === 'rescued' ? `Jailbreak! ${joinNames(e.names)} got out!` : e.how === 'camped' ? `Too much hanging about! Manny let ${joinNames(e.names)} out.` : `${joinNames(e.names)} slipped away!`, getState().role.role === 'detective' ? 'bad' : 'good');
     sound.jailbreak();
   } else if (e.hit) {
     const { seat } = getState();

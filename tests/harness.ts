@@ -1,6 +1,7 @@
 /** Starts a real server for each test and connects headless players to it over WebSockets. */
 import { io, type Socket } from 'socket.io-client';
 import { afterEach, beforeEach, expect } from 'vitest';
+import { SETTING_LIMITS } from '../shared/constants';
 import type { ClientToServer, GameEvent, PrivateRole, Result, Reveal, RoomState, Seat, ServerToClient } from '../shared/protocol';
 import { decodeSnapshot, type Snapshot } from '../shared/snapshot';
 import { DIR_ANGLE } from '../shared/sim';
@@ -96,7 +97,7 @@ export async function playing(names: string[]) {
 beforeEach(async () => {
   app = createApp({
     countdown: 0.5, roundGrace: 2, lobbyGrace: 2,
-    limits: { duration: { min: 3, max: 600, step: 1 }, npcCount: { min: 40, max: 60, step: 5 }, guesses: { min: 1, max: 10, step: 1 }, giggles: { min: 0, max: 90, step: 15 } },
+    limits: { ...SETTING_LIMITS, duration: { min: 3, max: 600, step: 1 } },
   });
   port = await app.listen(0);
 });

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { TOW_SECONDS, type Settings } from '../../shared/constants';
+import { detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
 import { MAP_IDS, WORLDS } from '../../shared/maps';
 import { sound } from '../game/sound';
 import { actions, inviteLink } from '../net';
@@ -7,40 +7,70 @@ import { toast, useApp } from '../store';
 
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`;
 
-const ROWS: { key: Exclude<keyof Settings, 'map'>; label: string; show: (v: number) => string }[] = [
+type Row =
+  | { key: NumberSetting; label: string; show: (v: number) => string; jailOnly?: boolean }
+  | { key: SwitchSetting; label: string; needs?: NumberSetting };
+const seconds = (off: string) => (v: number) => (v ? `${v}s` : off);
+const ROWS: Row[] = [
   { key: 'duration', label: 'Round length', show: clock },
-  { key: 'npcCount', label: 'NPCs in the square', show: String },
-  { key: 'guesses', label: 'Wrong guesses allowed', show: String },
-  { key: 'giggles', label: 'Giggles get you after', show: (v) => (v ? `${v}s` : 'Never') },
+  { key: 'npcCount', label: 'Bots', show: String },
+  { key: 'detectives', label: 'Detectives', show: String },
+  { key: 'guesses', label: 'Wrong guesses', show: String },
+  { key: 'giggles', label: 'Giggles after', show: seconds('Never') },
+  { key: 'calm', label: 'Errands calm giggles', needs: 'giggles' },
+  { key: 'sprint', label: 'Sprinting' },
+  { key: 'minimap', label: 'Minimap' },
+  { key: 'camping', label: 'Jail camping limit', show: seconds('None'), jailOnly: true },
 ];
 
 function SettingsList({ host }: { host: boolean }) {
   const settings = useApp((s) => s.room!.settings);
   const limits = useApp((s) => s.room!.limits);
+  const here = useApp((s) => s.room!.players.filter((p) => p.connected).length);
+  const jail = WORLDS[settings.map].jail;
+  const change = (patch: Partial<Settings>) => { sound.click(); actions.settings(patch); };
+  const really = detectivesFor(settings.detectives, here);
   return (
     <>
       <div className="maps" role="radiogroup" aria-label="Map">
         {MAP_IDS.filter((id) => host || id === settings.map).map((id) => (
-          <button key={id} role="radio" aria-checked={id === settings.map} disabled={!host} onClick={() => { sound.click(); actions.settings({ map: id }); }}>{WORLDS[id].name}</button>
+          <button key={id} role="radio" aria-checked={id === settings.map} disabled={!host} onClick={() => change({ map: id })}>{WORLDS[id].name}</button>
         ))}
       </div>
       <dl className="settings">
-      {ROWS.map(({ key, label, show }) => {
-        const { min, max, step } = limits[key];
-        const v = settings[key];
-        const set = (n: number) => { sound.click(); actions.settings({ [key]: n }); };
-        return (
-          <div key={key}>
-            <dt>{label}</dt>
-            <dd>
-              {host && <button onClick={() => set(v - step)} disabled={v <= min} aria-label={`Lower: ${label}`}>−</button>}
-              <b>{show(v)}</b>
-              {host && <button onClick={() => set(v + step)} disabled={v >= max} aria-label={`Raise: ${label}`}>+</button>}
-            </dd>
-          </div>
-        );
-      })}
+        {ROWS.map((row) => {
+          if ('show' in row) {
+            if (row.jailOnly && !jail) return null;
+            const { min, max, step } = limits[row.key];
+            const v = settings[row.key];
+            return (
+              <div key={row.key}>
+                <dt>{row.label}</dt>
+                <dd>
+                  {host && <button onClick={() => change({ [row.key]: v - step })} disabled={v <= min} aria-label={`Lower: ${row.label}`}>−</button>}
+                  <b>{row.show(v)}</b>
+                  {host && <button onClick={() => change({ [row.key]: v + step })} disabled={v >= max} aria-label={`Raise: ${row.label}`}>+</button>}
+                </dd>
+              </div>
+            );
+          }
+          if (row.needs && !settings[row.needs]) return null;
+          const on = settings[row.key];
+          return (
+            <div key={row.key}>
+              <dt>{row.label}</dt>
+              <dd>
+                {host
+                  ? <button className="switch" role="switch" aria-checked={on} aria-label={row.label} onClick={() => change({ [row.key]: !on })}><i /></button>
+                  : <b>{on ? 'On' : 'Off'}</b>}
+              </dd>
+            </div>
+          );
+        })}
       </dl>
+      {settings.detectives > 1 && here > 1 && really < settings.detectives && (
+        <p className="note">With {here} players there {really === 1 ? 'will be one detective' : `will be ${really} detectives`}, so somebody is left to look for.</p>
+      )}
     </>
   );
 }
@@ -78,7 +108,8 @@ export function Lobby() {
   const here = room.players.filter((p) => p.connected);
   const missing = Math.max(0, room.minPlayers - here.length);
   const waiting = here.filter((p) => !p.ready && p.id !== room.hostId);
-  const jail = WORLDS[room.settings.map].jail;
+  const { settings } = room;
+  const jail = WORLDS[settings.map].jail;
   const played = room.players.some((p) => p.score > 0);
   const start = async () => {
     setStarting(true);
@@ -126,19 +157,19 @@ export function Lobby() {
           <h2>If you’re undercover</h2>
           <p>You look exactly like every NPC. Run your four errands, dawdle, look bored. Last until the clock runs out.</p>
           {jail && <p>Get caught and it’s off to {jail.name}. A friend at the door can let everybody out.</p>}
-          <p>Goof off for points, then run and vanish. Hold it in too long and it comes out by itself.</p>
+          <p>Goof off for points, then run and vanish. {settings.giggles > 0 && <> Hold it in too long and it comes out by itself.{settings.calm && ' Errands calm you down.'}</>}</p>
           {touch
             ? <p className="keys">Drag on the left to walk. The button on the right does the errand.</p>
-            : <p className="keys"><kbd>WASD</kbd> walk <kbd>E</kbd> do an errand <kbd>Space</kbd> goof off</p>}
+            : <p className="keys"><kbd>WASD</kbd> walk {settings.sprint && <><kbd>Shift</kbd> run </>}<kbd>E</kbd> do an errand <kbd>Space</kbd> goof off</p>}
         </div>
         <div>
           <h2>If you’re the detective</h2>
           <p>Somebody out there is walking a little too purposefully. Get close and tag them. Tag an innocent NPC and you lose a guess.</p>
-          {jail && <p>Walk your catch to {jail.name} within {TOW_SECONDS} seconds or they slip away. Hold everybody at once to win.</p>}
+          {jail && <p>Walk your catch to {jail.name} within {TOW_SECONDS} seconds or they slip away. Hold everybody at once to win.{settings.camping > 0 && ` Hang around the door for ${settings.camping} seconds and Manny lets them all out.`}</p>}
           <p>NPCs never goof off. When you hear a boing, follow the marker.</p>
           {touch
             ? <p className="keys">Drag on the left to walk. Tap somebody to mark them, then press Tag.</p>
-            : <p className="keys"><kbd>WASD</kbd> walk <kbd>Click</kbd> or <kbd>Space</kbd> tag <kbd>Q</kbd> switch target</p>}
+            : <p className="keys"><kbd>WASD</kbd> walk {settings.sprint && <><kbd>Shift</kbd> run </>}<kbd>Click</kbd> or <kbd>Space</kbd> tag <kbd>Q</kbd> switch target</p>}
         </div>
       </div>
     </section>

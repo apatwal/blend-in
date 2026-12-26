@@ -19,7 +19,13 @@ export const TAG_COOLDOWN = 1;
 /** Goofing off: seconds of clowning, then of running away, then until it can be done again. */
 export const GOOF_SECONDS = 1.5;
 export const SPRINT_SECONDS = 2.4;
-export const SPRINT_FACTOR = 1.9;
+/** Everybody's top speed, whether running away or running on stamina. */
+export const RUN_SPEED = 4.9;
+/** Seconds of running in a full sprint bar, and seconds to fill an empty one. */
+export const STAMINA = 3;
+export const RECHARGE_SECONDS = 12;
+/** Once empty, the bar has to refill this far before running is possible again. */
+export const SECOND_WIND = 0.3;
 export const GOOF_COOLDOWN = 15;
 /** Goofing off this close to the detective is worth more. */
 export const GOOF_CLOSE = 7;
@@ -38,6 +44,10 @@ export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const TOW_SECONDS = 25;
 /** How near the jail door counts as delivered. */
 export const DOOR_RANGE = 1.9;
+/** How near the jail door counts as hanging about. */
+export const CAMP_RANGE = 8;
+/** Share of the giggles that finishing an errand takes away. */
+export const ERRAND_CALM = 0.5;
 
 export interface Settings {
   map: MapId;
@@ -46,14 +56,31 @@ export interface Settings {
   guesses: number;
   /** Seconds an undercover player can go without goofing off before it happens by itself. 0 turns it off. */
   giggles: number;
+  /** How many of the players are detectives. At least one player always stays undercover. */
+  detectives: number;
+  /** Seconds detectives may hang around an occupied jail before everybody is let out. 0 turns it off. */
+  camping: number;
+  /** Finishing an errand makes the giggles subside. */
+  calm: boolean;
+  /** Everybody can run for a while on a bar that refills. NPCs run now and then too. */
+  sprint: boolean;
+  /** Everybody gets a little map with the detectives on it. */
+  minimap: boolean;
 }
-export const DEFAULT_SETTINGS: Settings = { map: 'square', duration: 180, npcCount: 50, guesses: 5, giggles: 45 };
-export type SettingLimits = Record<Exclude<keyof Settings, 'map'>, { min: number; max: number; step: number }>;
+export type NumberSetting = 'duration' | 'npcCount' | 'guesses' | 'giggles' | 'detectives' | 'camping';
+export type SwitchSetting = 'calm' | 'sprint' | 'minimap';
+export const DEFAULT_SETTINGS: Settings = {
+  map: 'square', duration: 180, npcCount: 50, guesses: 5, giggles: 45, detectives: 1, camping: 30, calm: true, sprint: true, minimap: true,
+};
+export const SWITCHES: SwitchSetting[] = ['calm', 'sprint', 'minimap'];
+export type SettingLimits = Record<NumberSetting, { min: number; max: number; step: number }>;
 export const SETTING_LIMITS: SettingLimits = {
   duration: { min: 60, max: 600, step: 30 },
-  npcCount: { min: 40, max: 60, step: 5 },
+  npcCount: { min: 10, max: 100, step: 5 },
   guesses: { min: 1, max: 10, step: 1 },
   giggles: { min: 0, max: 90, step: 15 },
+  detectives: { min: 1, max: 4, step: 1 },
+  camping: { min: 0, max: 60, step: 15 },
 };
 
 export const POINTS = {
@@ -68,6 +95,9 @@ export const POINTS = {
   cleanSweep: 100,
   spareGuess: 10,
 };
+
+/** How many detectives there will really be with this many players. */
+export const detectivesFor = (wanted: number, players: number) => Math.max(1, Math.min(wanted, players - 1));
 
 /** Everyone in town wears the same outfit; the outfit changes every round. */
 export const OUTFIT_COUNT = 6;

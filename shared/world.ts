@@ -65,6 +65,18 @@ export class World {
     return true;
   }
 
+  /** Ends a step that began at (x, z): slides along whatever is in the way, or stays put if there is no room at all. */
+  settle(p: Point, x: number, z: number) {
+    this.collide(p);
+    // Corners tighter than a person would otherwise squeeze people into the furniture.
+    // Somebody who is already in a bad spot must always be able to leave it, though.
+    const room = BODY_RADIUS - 0.02;
+    if (!this.isFree(p.x, p.z, room) && this.isFree(x, z, room)) {
+      p.x = x;
+      p.z = z;
+    }
+  }
+
   /** Pushes a point out of everything solid and back inside the town. */
   collide(p: { x: number; z: number }) {
     // Leaving one thing can mean entering another, so repeat until nothing pushes any more.

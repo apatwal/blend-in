@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Socket } from 'socket.io';
 import {
-  DEFAULT_SETTINGS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY,
+  DEFAULT_SETTINGS, detectivesFor, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY, SWITCHES,
   type SettingLimits, type Settings,
 } from '../shared/constants';
 import { WORLDS } from '../shared/maps';
@@ -117,8 +117,8 @@ export class Room {
     player.away = 0;
     player.ready = false;
     this.round?.autopilot(player.id);
-    if (this.round && this.round.phase !== 'reveal' && this.round.detective.playerId === player.id) {
-      this.event({ type: 'notice', text: `The detective lost connection. Waiting up to ${this.options.roundGrace} seconds.` });
+    if (this.round && this.round.phase !== 'reveal' && this.round.detectives.some((d) => d.playerId === player.id && !d.left)) {
+      this.event({ type: 'notice', text: `${player.name}, a detective, lost connection. Waiting up to ${this.options.roundGrace} seconds.` });
     }
     this.migrateHost();
     this.broadcast();
@@ -152,7 +152,7 @@ export class Room {
     if (!round || !part || part.left || (part.caughtAt !== null && !part.custody) || round.phase === 'reveal') return;
     const prisoner = part.custody !== null;
     round.abandon(player.id);
-    this.event({ type: 'notice', text: part.detective ? 'The detective left the round.' : prisoner ? `${player.name} left.` : `${player.name} left. Their character is now a genuine NPC.` });
+    this.event({ type: 'notice', text: part.detective ? `${player.name}, a detective, left the round.` : prisoner ? `${player.name} left.` : `${player.name} left. Their character is now a genuine NPC.` });
     this.settleRound();
   }
 
@@ -179,7 +179,8 @@ export class Room {
 
   private updateSettings(patch: Partial<Settings>) {
     if (typeof patch?.map === 'string' && Object.hasOwn(WORLDS, patch.map)) this.settings.map = patch.map;
-    for (const key of ['duration', 'npcCount', 'guesses', 'giggles'] as const) {
+    for (const key of SWITCHES) if (typeof patch?.[key] === 'boolean') this.settings[key] = patch[key];
+    for (const key of ['duration', 'npcCount', 'guesses', 'giggles', 'detectives', 'camping'] as const) {
       const v: unknown = patch?.[key];
       if (typeof v !== 'number' || !Number.isFinite(v)) continue;
       const { min, max, step } = this.options.limits[key];
@@ -197,22 +198,21 @@ export class Room {
     if (this.phase === 'lobby' && waiting.length) return { ok: false, error: `Waiting for ${waiting.map((p) => p.name).join(', ')}.` };
 
     // Whoever has been detective least goes next; ties are drawn at random.
-    const fewest = Math.min(...here.map((p) => p.detectiveCount));
-    const candidates = here.filter((p) => p.detectiveCount === fewest);
-    const detective = candidates[Math.floor(Math.random() * candidates.length)];
-    detective.detectiveCount++;
+    const queue = here.map((p) => ({ p, order: p.detectiveCount + Math.random() * 0.9 })).sort((a, b) => a.order - b.order);
+    const detectives = queue.slice(0, detectivesFor(this.settings.detectives, here.length)).map((q) => q.p);
+    for (const d of detectives) d.detectiveCount++;
 
-    const round = new Round(++this.roundNumber, this.settings, detective.id, here.filter((p) => p !== detective).map((p) => p.id), this.options.countdown);
+    const round = new Round(++this.roundNumber, this.settings, detectives.map((p) => p.id), here.filter((p) => !detectives.includes(p)).map((p) => p.id), this.options.countdown);
     round.onObjective = (id, index) => this.players.find((p) => p.id === id)?.socket?.emit('objective', index);
     round.onGoof = (id, x, z, points) => {
       this.event({ type: 'goof', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
       this.players.find((p) => p.id === id)?.socket?.emit('goofed', points);
     };
-    round.onCustody = ({ type, players, rescuer, points, x, z }) => {
+    round.onCustody = ({ type, how, players, rescuer, points, x, z }) => {
       const names = players.map(this.nameOf);
       if (type === 'jailed') this.event({ type, names });
       // Who did the rescuing is between them and their conscience.
-      else this.event({ type, names, rescued: rescuer !== null, x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
+      else this.event({ type, names, how: how ?? 'slipped', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
       if (rescuer) this.players.find((p) => p.id === rescuer)?.socket?.emit('rescued', points);
       this.stale = true;
     };
@@ -242,7 +242,7 @@ export class Room {
 
   input(playerId: string, seq: unknown, dir: unknown, press: unknown) {
     if (!Number.isSafeInteger(seq) || !Number.isInteger(dir) || (dir as number) < 0 || (dir as number) > 8) return;
-    this.round?.input(playerId, seq as number, dir as number, press === Press.Interact || press === Press.Goof ? press : Press.None);
+    this.round?.input(playerId, seq as number, dir as number, Number.isInteger(press) && (press as number) >= 0 && (press as number) < 8 ? (press as number) : Press.None);
   }
 
   tag(playerId: string, entity: number): Result {
@@ -288,7 +288,7 @@ export class Room {
     const blind = round.phase === 'countdown' ? round.blindSnapshot() : null;
     for (const p of this.players) {
       if (!p.socket) continue;
-      const hidden = blind && round.detective.playerId === p.id;
+      const hidden = blind && round.detectives.some((d) => d.playerId === p.id);
       p.socket.volatile.emit('snap', hidden ? blind : shared, round.self(p.id));
     }
   }

@@ -1,6 +1,6 @@
 import { POINTS } from '../../shared/constants';
 import type { EndReason, RevealPlayer } from '../../shared/protocol';
-import { actions } from '../net';
+import { actions, joinNames } from '../net';
 import { useApp } from '../store';
 
 const HEADLINE: Record<EndReason, string> = {
@@ -11,19 +11,19 @@ const HEADLINE: Record<EndReason, string> = {
   'undercover-left': 'Round called off',
 };
 
-function story(reason: EndReason, detective: string, left: number): string {
+function story(reason: EndReason, detective: string, several: boolean, left: number): string {
   switch (reason) {
     case 'all-caught': return `${detective} found every last one of them.`;
     case 'time': return left === 1 ? 'Time’s up, and one of them was never found.' : `Time’s up, and ${left} of them were never found.`;
     case 'no-guesses': return `${detective} ran out of guesses. The town would like an apology.`;
-    case 'detective-left': return 'The detective left. No points this time.';
+    case 'detective-left': return `${several ? 'The detectives' : 'The detective'} left. No points this time.`;
     case 'undercover-left': return 'Everyone undercover left. No points this time.';
   }
 }
 
 const fate = (p: RevealPlayer) => {
   if (p.fate === 'detective') return 'Detective';
-  if (p.fate === 'left') return 'Left early';
+  if (p.fate === 'left') return p.role === 'detective' ? 'Detective, left early' : 'Left early';
   const errands = `${p.objectivesDone}/${p.objectivesTotal} errands${p.goofs ? ` · ${p.goofs} goof${p.goofs > 1 ? 's' : ''}` : ''}`;
   return p.fate === 'caught' ? `Caught after ${Math.round(p.caughtAt!)}s · ${errands}` : `Got away with it · ${errands}`;
 };
@@ -36,7 +36,8 @@ export function RevealPanel() {
   if (!reveal) return null;
   const host = room.players.find((p) => p.id === room.hostId);
   const isHost = room.hostId === me;
-  const detective = reveal.players.find((p) => p.role === 'detective')!;
+  const detectives = reveal.players.filter((p) => p.role === 'detective').map((p) => p.name);
+  const several = detectives.length > 1;
   const survivors = reveal.players.filter((p) => p.fate === 'survived').length;
   const ranked = [...room.players].sort((a, b) => b.score - a.score);
   const short = room.players.filter((p) => p.connected).length < room.minPlayers;
@@ -45,8 +46,8 @@ export function RevealPanel() {
   return (
     <section className="reveal">
       <div className={`sign ${reveal.outcome}`}>
-        <h1>{HEADLINE[reveal.reason]}</h1>
-        <p className="story">{story(reveal.reason, detective.name, survivors)}</p>
+        <h1>{reveal.reason === 'all-caught' && several ? 'The detectives win' : HEADLINE[reveal.reason]}</h1>
+        <p className="story">{story(reveal.reason, joinNames(detectives), several, survivors)}</p>
         <ol className="results">
           {reveal.players.map((p) => (
             <li key={p.id} className={`${p.fate} ${spotlight === p.id ? 'lit' : ''}`}>
@@ -68,7 +69,7 @@ export function RevealPanel() {
             </li>
           ))}
         </ol>
-        {fullCircle && <p className="note">Everyone has been the detective {ranked[0].detectiveCount === 1 ? 'once' : `${ranked[0].detectiveCount} times`}. A fine moment to crown {ranked[0].name}.</p>}
+        {fullCircle && <p className="note">Everyone has been a detective {ranked[0].detectiveCount === 1 ? 'once' : `${ranked[0].detectiveCount} times`}. A fine moment to crown {ranked[0].name}.</p>}
         {isHost ? (
           <div className="row">
             <button className="btn big" onClick={() => void actions.start()} disabled={short}>{short ? `Need ${room.minPlayers} players` : 'Next round'}</button>

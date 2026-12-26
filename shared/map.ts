@@ -13,6 +13,7 @@ export const Act = {
   Startled: 10,
   Cheer: 11,
   Goof: 12,
+  Run: 13,
 } as const;
 export type Act = (typeof Act)[keyof typeof Act];
 

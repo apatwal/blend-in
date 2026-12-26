@@ -131,10 +131,11 @@ p.round('plant', 5.3, 21.2, 0.45);
 p.round('plant', 5.4, 4, 0.45);
 
 // --- Gym ---
-p.round('hoop', 21.2, 11.7, 0.25);
-for (const [x, z] of [[17.4, 11.7], [17.9, 9.6], [17.9, 13.8]]) p.slot('freethrow', x, z, Math.atan2(11.7 - z, 21.2 - x));
-p.round('hoop', 9.4, 21.3, 0.25);
-for (const x of [8.2, 10.6]) p.slot('freethrow', x, 17.6, Math.atan2(21.3 - 17.6, 9.4 - x));
+// Flush with the edge: nobody fits behind them, so nobody can get stuck there.
+p.round('hoop', 21.75, 11.7, 0.25);
+for (const [x, z] of [[17.4, 11.7], [17.9, 9.6], [17.9, 13.8]]) p.slot('freethrow', x, z, Math.atan2(11.7 - z, 21.75 - x));
+p.round('hoop', 9.4, 21.75, 0.25);
+for (const x of [8.2, 10.6]) p.slot('freethrow', x, 17.6, Math.atan2(21.75 - 17.6, 9.4 - x));
 p.box('bleachers', 16.8, 20.9, 8, 1.9, 2);
 for (const x of [13.8, 15.8, 17.8, 19.8]) p.slot('bleachers', x, 19.5, NORTH, x, 20.25);
 
