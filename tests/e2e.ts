@@ -1,7 +1,7 @@
 /**
  * Plays the built game in real browsers with real key presses and clicks.
- * Four rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made of
- * several tabs of the same browser, one of phones played by touch, and one at school.
+ * Five rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made of
+ * several tabs of the same browser, one of phones played by touch, one at school, and one at the museum.
  *
  *   npm run build && npm run test:e2e
  *   npm run test:e2e -- phones          only the named rooms
@@ -15,6 +15,7 @@ import { chromium, webkit, type Browser, type CDPSession, type Page } from 'play
 import { SETTING_LIMITS } from '../shared/constants';
 import { KIND_LIST, KINDS, type Kind } from '../shared/map';
 import { worldOf, type MapId } from '../shared/maps';
+import { wrap } from '../shared/sim';
 import type { EntityState } from '../shared/snapshot';
 import { createApp } from '../server/app';
 
@@ -29,8 +30,10 @@ const app = createApp({
 });
 const url = `http://localhost:${await app.listen(0)}`;
 
-type View = { me: number | null; map: MapId; zoom: number; target: number | null; rest: number; entities: (EntityState & { screen: [number, number] })[] };
-const KEYS: string[][] = [[], ['d', 's'], ['s'], ['s', 'a'], ['a'], ['a', 'w'], ['w'], ['w', 'd'], ['d']];
+type View = { me: number | null; map: MapId; zoom: number; yaw: number; pitch: number; captured: boolean; target: number | null; rest: number; entities: (EntityState & { screen: [number, number] })[] };
+/** Eighth turns from straight ahead, clockwise. */
+const KEYS: string[][] = [['w'], ['w', 'd'], ['d'], ['d', 's'], ['s'], ['s', 'a'], ['a'], ['a', 'w']];
+const angle = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(to.z - from.z, to.x - from.x);
 const problems: string[] = [];
 
 /** Several fingers on one screen: genuine touches in Chrome, equivalent pointer events in WebKit. */
@@ -86,7 +89,10 @@ class Tab {
   }
   static async open(browser: Browser, name: string) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 760 } });
-    return new Tab(name, await context.newPage(), browser.browserType().name() === 'webkit');
+    const page = await context.newPage();
+    const safari = browser.browserType().name() === 'webkit';
+    if (safari) await page.addInitScript(() => { Element.prototype.setPointerCapture = () => {}; });
+    return new Tab(name, page, safari);
   }
   /** A phone, upright or on its side. */
   static async phone(browser: Browser, name: string, width: number, height: number) {
@@ -108,12 +114,63 @@ class Tab {
     await button.and(this.page.locator(':enabled')).waitFor();
     await button.dispatchEvent('click');
   };
-  clickAt = async ([x, y]: [number, number]) => {
-    if (!this.brokenMouse) return this.page.mouse.click(x, y);
-    await this.page.evaluate(([cx, cy]) => {
-      document.elementFromPoint(cx, cy)!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, clientX: cx, clientY: cy }));
-    }, [x, y]);
-  };
+  /** Mouse events made by hand, for where the real ones are broken. */
+  private fake = (type: string, x: number, y: number) => this.page.evaluate(([t, cx, cy]) => {
+    document.querySelector('.stage')!.dispatchEvent(new PointerEvent(t as string, { bubbles: true, pointerType: 'mouse', button: 0, clientX: cx as number, clientY: cy as number }));
+  }, [type, x, y] as const);
+  private at = { x: 640, y: 420 };
+  /** Turns the camera the way a person would: by moving the mouse, or a finger on the right. */
+  async face(yaw: number) {
+    const v = await this.view();
+    const turn = wrap(yaw - v.yaw);
+    if (Math.abs(turn) < 0.02) return;
+    if (this.fingers) {
+      const { width, height } = this.page.viewportSize()!;
+      const reach = width * 0.36;
+      let left = turn / 0.0075;
+      while (Math.abs(left) > 1) {
+        const step = Math.max(-reach, Math.min(reach, left));
+        const [x, y] = [width * 0.79 - step / 2, height * 0.42];
+        await this.fingers.press(7, x, y);
+        for (let i = 1; i <= 4; i++) await this.fingers.move(7, x + (step * i) / 4, y);
+        await this.fingers.lift(7);
+        left -= step;
+      }
+      return;
+    }
+    const far = turn / (v.captured ? 0.0024 : 0.005);
+    if (v.captured) {
+      // The browser counts movement, wherever the cursor would be.
+      const steps = Math.ceil(Math.abs(far) / 200);
+      for (let i = 0; i < steps; i++) {
+        if (this.at.x + far / steps < 5 || this.at.x + far / steps > 1275) await this.page.mouse.move((this.at.x = far > 0 ? 5 : 1275), this.at.y);
+        await this.page.mouse.move((this.at.x += far / steps), this.at.y);
+      }
+      return;
+    }
+    const x = 640 - far / 2;
+    if (this.brokenMouse) {
+      await this.fake('pointerdown', x, 420);
+      for (let i = 1; i <= 4; i++) await this.fake('pointermove', x + (far * i) / 4, 420);
+      return this.fake('pointerup', x + far, 420);
+    }
+    await this.page.mouse.move(x, 420);
+    await this.page.mouse.down();
+    await this.page.mouse.move(x + far, 420, { steps: 4 });
+    await this.page.mouse.up();
+    this.at = { x: x + far, y: 420 };
+  }
+  /** Moves the mouse by this many pixels. */
+  async nudge(dx: number, dy: number) {
+    await this.page.mouse.move((this.at.x += dx), (this.at.y += dy));
+    await this.page.waitForTimeout(100);
+  }
+  /** A click that hands the mouse to the game. */
+  async capture() {
+    await this.page.mouse.click((this.at.x = 640), (this.at.y = 420));
+    await this.page.waitForTimeout(200);
+    return (await this.view()).captured;
+  }
   shot = (file: string) => this.page.screenshot({ path: `${shots}/${file}.png` });
 
   async create() {
@@ -128,21 +185,22 @@ class Tab {
     await this.click(`Join room ${code}`);
     await this.click('I’m ready');
   }
-  private async steer(dir: number) {
+  /** Heads for an angle in the world, or stops. */
+  private async steer(want: number | null) {
+    const ahead = want === null ? 0 : wrap(want - (await this.view()).yaw);
     if (this.fingers) {
       const { width, height } = this.page.viewportSize()!;
       const [x, y] = [width * 0.24, height * 0.74];
-      if (dir && !this.thumb) await this.fingers.press(1, x, y);
-      if (!dir && this.thumb) await this.fingers.lift(1);
-      this.thumb = dir > 0;
-      const a = (dir * Math.PI) / 4;
-      if (dir) await this.fingers.move(1, x + Math.cos(a) * 44, y + Math.sin(a) * 36);
+      if (want !== null && !this.thumb) await this.fingers.press(1, x, y);
+      if (want === null && this.thumb) await this.fingers.lift(1);
+      this.thumb = want !== null;
+      if (want !== null) await this.fingers.move(1, x + Math.sin(ahead) * 42, y - Math.cos(ahead) * 42);
       return;
     }
-    const want = KEYS[dir];
-    for (const k of this.held) if (!want.includes(k)) await this.page.keyboard.up(k);
-    for (const k of want) if (!this.held.includes(k)) await this.page.keyboard.down(k);
-    this.held = want;
+    const keys = want === null ? [] : KEYS[(Math.round(ahead / (Math.PI / 4)) + 8) % 8];
+    for (const k of this.held) if (!keys.includes(k)) await this.page.keyboard.up(k);
+    for (const k of keys) if (!this.held.includes(k)) await this.page.keyboard.down(k);
+    this.held = keys;
   }
   /** Waits until the square is in view, and the blindfold off. */
   crowded = () => this.page.waitForFunction(() => (window as unknown as { blendin: { debug(): View } }).blendin.debug().entities.length > 1);
@@ -154,26 +212,52 @@ class Tab {
     const box = (await this.page.locator('.pad .act').boundingBox())!;
     await this.fingers.tap(2, box.x + box.width / 2, box.y + box.height / 2);
   }
-  /** Tags whoever is at this spot on the screen. */
-  async accuse(at: [number, number]) {
-    if (!this.fingers) return this.clickAt(at);
-    await this.fingers.tap(3, ...at);
-    await this.page.waitForTimeout(120);
-    await this.act();
+  /** Looks at somebody and tags them, the way each device does it. */
+  async accuse(id: number) {
+    const v = await this.view();
+    const [me, them] = [v.me, id].map((n) => v.entities.find((e) => e.id === n));
+    if (!me || !them) return;
+    await this.face(angle(me, them));
+    await this.page.waitForTimeout(90);
+    let now = await this.view();
+    if (now.captured) {
+      // The camera looks over a shoulder, so the last bit of aiming goes by the crosshair.
+      const { width, height } = this.page.viewportSize()!;
+      const off = now.entities.find((e) => e.id === id)!.screen[0] - width / 2;
+      await this.face(now.yaw + Math.atan(off / (height / 2 / Math.tan(Math.PI / 6))));
+      await this.page.waitForTimeout(60);
+      now = await this.view();
+    }
+    const spot = now.entities.find((e) => e.id === id)?.screen;
+    if (!spot) return;
+    if (this.fingers) {
+      await this.fingers.tap(3, ...spot);
+      await this.page.waitForTimeout(120);
+      if ((await this.view()).target === id) await this.act();
+    } else if (now.captured) {
+      if (now.target !== id) return;
+      await this.page.mouse.down();
+      await this.page.mouse.up();
+    } else if (this.brokenMouse) {
+      await this.fake('pointermove', ...spot);
+      await this.fake('pointerdown', ...spot);
+      await this.fake('pointerup', ...spot);
+    } else await this.capture();
   }
   /** Metres covered in half a second of heading for somewhere, running or not. */
   async pace(running: boolean, towards: { x: number; z: number }) {
     const spot = async () => { const v = await this.view(); return v.entities.find((e) => e.id === v.me)!; };
+    await this.face(angle(await spot(), towards));
     const box = running && this.fingers ? (await this.page.locator('.pad .run').boundingBox())! : null;
     if (box) await this.fingers!.press(5, box.x + box.width / 2, box.y + box.height / 2);
     else if (running) await this.page.keyboard.down('Shift');
-    const a = await spot();
-    await this.steer(1 + (((Math.round(Math.atan2(towards.z - a.z, towards.x - a.x) / (Math.PI / 4)) % 8) + 8) % 8));
+    const way = angle(await spot(), towards);
+    await this.steer(way);
     await this.page.waitForTimeout(150);
     const [b, t] = [await spot(), Date.now()];
     await this.page.waitForTimeout(500);
     const [c, u] = [await spot(), Date.now()];
-    await this.steer(0);
+    await this.steer(null);
     if (box) await this.fingers!.lift(5);
     else if (running) await this.page.keyboard.up('Shift');
     return (Math.hypot(c.x - b.x, c.z - b.z) / (u - t)) * 1000;
@@ -204,11 +288,11 @@ class Tab {
       const me = v.entities.find((e) => e.id === v.me)!;
       const t = target(v);
       if (Math.hypot(me.x - t.x, me.z - t.z) < near) {
-        await this.steer(0);
+        await this.steer(null);
         return;
       }
       const wp = worldOf(v.map).nav.findPath(me.x, me.z, t.x, t.z).find((p) => Math.hypot(p.x - me.x, p.z - me.z) > 0.25) ?? t;
-      await this.steer(1 + (((Math.round(Math.atan2(wp.z - me.z, wp.x - me.x) / (Math.PI / 4)) % 8) + 8) % 8));
+      await this.steer(angle(me, wp));
       await this.page.waitForTimeout(40);
     }
     throw new Error(`${this.name} could not get there`);
@@ -277,10 +361,11 @@ async function mixedRoom(chrome: Browser, safari: Browser) {
   say('mixed', `${b.name} ran at ${running.toFixed(1)} m/s with Shift; the detective shows on the minimap`);
 
   // Goofing off: everybody sees the face, and the detective gets a marker.
-  await b.page.mouse.move(640, 500);
-  for (let i = 0; i < 6; i++) await b.page.mouse.wheel(0, -400);
-  await b.page.waitForTimeout(700);
   await b.rested();
+  // From the front, to see the face.
+  const posing = await b.view();
+  await b.face(posing.entities.find((e) => e.id === posing.me)!.h + Math.PI);
+  await b.page.waitForTimeout(250);
   await b.page.keyboard.press('Space');
   // Labels on the map have no size of their own, so "visible" does not apply to them.
   await det.page.locator('.label.alert').first().waitFor({ state: 'attached', timeout: 3000 });
@@ -295,10 +380,10 @@ async function mixedRoom(chrome: Browser, safari: Browser) {
   const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
   await det.walk(at(first), 1.6);
   await det.shot('detective');
-  for (let i = 0; i < 6 && !(await det.has(`You caught ${a.name}!`)); i++) {
-    const e = at(first)(await det.view());
-    await det.clickAt(e.screen);
-    await det.page.waitForTimeout(400);
+  for (let i = 0; i < 14 && !(await a.has('Cover blown')); i++) {
+    await det.walk(at(first), 1.8);
+    await det.accuse(first);
+    await det.page.waitForTimeout(350);
   }
   await a.sees('Cover blown');
   await a.sees(/You’re watching/);
@@ -355,10 +440,10 @@ async function tabRoom(chrome: Browser) {
   const v = await det.view();
   const me = v.entities.find((e) => e.id === v.me)!;
   const npc = v.entities.filter((e) => e.id !== v.me && !mine.has(e.id)).sort((p, q) => Math.hypot(p.x - me.x, p.z - me.z) - Math.hypot(q.x - me.x, q.z - me.z))[0].id;
-  await det.walk((w) => w.entities.find((e) => e.id === npc)!, 1.4);
-  for (let i = 0; i < 6 && !(await det.has('4 wrong guesses left')); i++) {
-    await det.clickAt((await det.view()).entities.find((e) => e.id === npc)!.screen);
-    await det.page.waitForTimeout(400);
+  for (let i = 0; i < 12 && !(await det.has('4 wrong guesses left')); i++) {
+    await det.walk((w) => w.entities.find((e) => e.id === npc)!, 1.6);
+    await det.accuse(npc);
+    await det.page.waitForTimeout(350);
   }
   await det.sees('4 wrong guesses left', 1000);
   say('tabs', 'tagging an NPC costs one guess');
@@ -489,8 +574,10 @@ async function phoneRoom(chrome: Browser, safari: Browser) {
   await det.walk(at(prey), 1.5);
   let marked = false;
   for (let i = 0; i < 12 && !(await a.has('Cover blown')); i++) {
-    const v = await det.view();
-    await det.fingers!.tap(3, ...at(prey)(v).screen);
+    const seen = await det.view();
+    await det.face(angle(at(seen.me!)(seen), at(prey)(seen)));
+    await det.page.waitForTimeout(90);
+    await det.fingers!.tap(3, ...at(prey)(await det.view()).screen);
     await det.page.waitForTimeout(150);
     if ((await det.view()).target !== prey) {
       await det.walk(at(prey), 0.9);
@@ -552,7 +639,7 @@ async function schoolRoom(chrome: Browser) {
 
   for (let i = 0; i < 15 && !(await a.has('You’ve been caught')); i++) {
     await det.walk(at(prey), 1.5);
-    await det.accuse(at(prey)(await det.view()).screen);
+    await det.accuse(prey);
     await det.page.waitForTimeout(350);
   }
   await a.sees('You’ve been caught', 1000);
@@ -587,11 +674,83 @@ async function schoolRoom(chrome: Browser) {
   say('school', `${b.name} let ${a.name} out, who walked away`);
 }
 
+/** The museum: looking around with a captured mouse, first person, and a chase through the arches. */
+async function museumRoom(chrome: Browser) {
+  const tabs = await Promise.all([Tab.open(chrome, 'Uma'), Tab.open(chrome, 'Gus'), Tab.phone(chrome, 'Lin', 390, 760)]);
+  const code = await tabs[0].create();
+  await tabs[0].page.getByRole('radio', { name: 'Museum of Odd Art' }).click();
+  await Promise.all(tabs.slice(1).map((t) => t.join(code)));
+  await tabs[1].sees('Museum of Odd Art');
+  await tabs[0].page.waitForTimeout(1500);
+  await tabs[0].shot('museum-lobby');
+  await Promise.all(tabs.map((t) => t.tidy('museum lobby')));
+  await tabs[2].shot('museum-lobby-phone');
+  await tabs[0].click('Start the round');
+  const { det, under } = await roles(tabs);
+  await det.sees('The case');
+  await det.crowded();
+  assert.equal((await det.view()).map, 'museum');
+  const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
+  const self = async (t: Tab) => { const v = await t.view(); return at(v.me!)(v); };
+
+  // Whoever is at a computer tries out the mouse.
+  const [a, b] = [...under].sort((p, q) => Number(!!p.fingers) - Number(!!q.fingers));
+  await a.walk(() => ({ x: 0, z: 13 }), 1.5);
+  assert.ok(await a.capture(), 'a click hands over the mouse');
+  const before = await a.view();
+  await a.nudge(200, 0);
+  const turned = wrap((await a.view()).yaw - before.yaw);
+  assert.ok(Math.abs(turned - 200 * 0.0024) < 0.08, `moving the mouse right turns right (${turned.toFixed(2)})`);
+  await a.nudge(0, 50);
+  assert.ok((await a.view()).pitch > before.pitch + 0.05, 'moving it down looks down');
+  await a.nudge(0, -50);
+  for (const yaw of [-1.9, -1.2]) {
+    await a.face(yaw);
+    const from = await self(a);
+    await a.page.keyboard.down('w');
+    await a.page.waitForTimeout(700);
+    await a.page.keyboard.up('w');
+    const way = angle(from, await self(a));
+    assert.ok(Math.abs(wrap(way - yaw)) < 0.12, `W walks where the camera looks (${way.toFixed(2)} for ${yaw})`);
+  }
+  await a.shot('museum-play');
+  await a.page.keyboard.press('v');
+  await a.page.waitForTimeout(400);
+  assert.equal((await a.view()).zoom, 0, 'V switches to first person');
+  await a.shot('museum-first-person');
+  await a.page.keyboard.press('v');
+  assert.ok((await a.view()).zoom > 1, 'and back');
+  say('museum', `${a.name} looked around with the mouse, walked where they looked, and tried first person`);
+
+  await runErrand(a);
+  await a.shot('museum-errand');
+  await Promise.all(tabs.map((t) => t.tidy('museum')));
+  await b.shot('museum-other');
+  say('museum', `${a.name} finished an errand`);
+
+  for (const t of [a, b]) {
+    const prey = (await t.view()).me!;
+    const caught = async () => (await t.has('Cover blown')) || (await t.has('The detective wins'));
+    for (let i = 0; i < 20 && !(await caught()); i++) {
+      await det.walk(at(prey), 1.7);
+      if (i === 0) await det.shot(`museum-hunt-${t === a ? 1 : 2}`);
+      await det.accuse(prey);
+      await det.page.waitForTimeout(350);
+    }
+    assert.ok(await caught(), `${det.name} caught ${t.name}`);
+  }
+  await Promise.all(tabs.map((t) => t.sees('The detective wins')));
+  assert.equal((await a.view()).captured, false, 'the cursor is back for the results');
+  await det.page.waitForTimeout(2600);
+  await tabs[0].shot('museum-reveal');
+  say('museum', `${det.name} caught both of them`);
+}
+
 const flags = ['--use-angle=default', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
 const [chrome, safari] = await Promise.all([chromium.launch({ channel: 'chrome', args: flags }), webkit.launch()]);
 let failed = false;
 try {
-  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari), school: () => schoolRoom(chrome) };
+  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari), school: () => schoolRoom(chrome), museum: () => museumRoom(chrome) };
   const only = process.argv.slice(2);
   const results = await Promise.allSettled(Object.entries(rooms).filter(([name]) => !only.length || only.includes(name)).map(([, run]) => run()));
   for (const r of results) {

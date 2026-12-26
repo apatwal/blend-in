@@ -1,12 +1,17 @@
 import { BODY_RADIUS, DT, INTERACT_RANGE } from './constants';
 import { kindInfo, type Kind } from './map';
-import { begin, DIR_ANGLE, makeBody, release, Stage, stepBody, type Body, type Dir } from './sim';
+import { begin, DIR_ANGLE, dirOf, makeBody, release, Stage, stepBody, wrap, type Body, type Dir } from './sim';
 import type { Point, World } from './world';
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
 
-/** Decides which "keys" an NPC presses. It has no other way to affect its body. */
+const EIGHTH = Math.PI / 4;
+
+/**
+ * Decides which "keys" an NPC presses and where its imaginary camera points. It has no other
+ * way to affect its body, and people have exactly the same two: that is what makes them look alike.
+ */
 export class Brain {
   private mode: 'idle' | 'walk' | 'busy' | 'fidget' = 'idle';
   private timer: number;
@@ -17,6 +22,17 @@ export class Brain {
   private wantsE = false;
   /** Seconds left of being in a hurry. */
   private hurry = 0;
+
+  /** Where the imaginary camera looks. The keys work relative to it. */
+  private view = rand(-Math.PI, Math.PI);
+  /** Which way is held, in eighth turns from straight ahead. */
+  private key = 0;
+  /** Some steer with the mouse. Others leave it alone and get by on keys. */
+  private readonly mouse = Math.random() < 0.75;
+  /** Radians per second of the mouse movement in progress, or 0. */
+  private sweep = 0;
+  /** How far off course it has to be before anybody bothers. */
+  private slack = 0.2;
 
   constructor(firstWait = rand(0, 5)) {
     this.timer = firstWait;
@@ -65,6 +81,14 @@ export class Brain {
     return { dir: 0, interact: false };
   }
 
+  private get heading(): Dir {
+    return dirOf(this.view + this.key * EIGHTH);
+  }
+  private anyKey(): Dir {
+    this.key = Math.floor(Math.random() * 8);
+    return this.heading;
+  }
+
   private rest(seconds: number) {
     this.mode = 'idle';
     this.timer = seconds;
@@ -86,7 +110,7 @@ export class Brain {
     this.timer -= DT;
     if (this.timer > 0) return 0;
     // Get up and wander off in some direction, like someone tapping a key.
-    if (this.timer > -DT * 1.5) this.dir = 1 + Math.floor(Math.random() * 8);
+    if (this.timer > -DT * 1.5) this.dir = this.anyKey();
     return this.dir;
   }
 
@@ -120,7 +144,7 @@ export class Brain {
     }
     if (!target) {
       this.mode = 'fidget';
-      this.dir = 1 + Math.floor(Math.random() * 8);
+      this.dir = this.anyKey();
       this.timer = rand(0.15, 1.1);
       return;
     }
@@ -150,8 +174,9 @@ export class Brain {
     const dx = wp.x - b.x;
     const dz = wp.z - b.z;
     const last = this.path.length === 1;
+    const near = Math.hypot(dx, dz);
     const behind = this.dir !== 0 && dx * Math.cos(DIR_ANGLE[this.dir]) + dz * Math.sin(DIR_ANGLE[this.dir]) < 0;
-    if (Math.hypot(dx, dz) < 0.16 || (behind && Math.hypot(dx, dz) < (last ? 0.5 : 0.35))) {
+    if (near < 0.16 || (behind && near < (last ? 0.5 : 0.8))) {
       this.path.shift();
       return this.dir;
     }
@@ -171,10 +196,36 @@ export class Brain {
       this.rest(rand(0.1, 0.7));
       return 0;
     }
-    const want = Math.atan2(dz, dx);
-    const off = this.dir ? Math.abs(Math.atan2(Math.sin(want - DIR_ANGLE[this.dir]), Math.cos(want - DIR_ANGLE[this.dir]))) : 9;
-    if (off > 0.55) this.dir = 1 + (((Math.round(want / (Math.PI / 4)) % 8) + 8) % 8);
+    this.steer(Math.atan2(dz, dx));
     return this.dir;
+  }
+
+  /** Heads for an angle the way a person does: the nearest key first, then the mouse in sweeps until it is about right. */
+  private steer(want: number) {
+    const off = () => wrap(want - this.view - this.key * EIGHTH);
+    if (!this.dir) {
+      // Had a look around since the last time.
+      this.view += rand(-1.2, 1.2) * (this.mouse ? 1 : 0.2);
+      this.key = this.nearestKey(want);
+      this.slack = 0.05;
+    } else if (Math.abs(off()) > (this.mouse ? 1 : 0.52)) {
+      this.key = this.nearestKey(want);
+    }
+    if (this.mouse) {
+      if (!this.sweep && Math.abs(off()) > this.slack) this.sweep = rand(1.4, 5);
+      if (this.sweep) {
+        const turn = this.sweep * DT;
+        this.view += Math.max(-turn, Math.min(turn, off()));
+        if (Math.abs(off()) < 0.03) {
+          this.sweep = 0;
+          this.slack = rand(0.06, 0.32);
+        }
+      }
+    }
+    this.dir = this.heading;
+  }
+  private nearestKey(want: number) {
+    return Math.round(wrap(want - this.view) / EIGHTH);
   }
 }
 
@@ -193,7 +244,7 @@ export class Town {
     for (let i = 0; i < count; i++) {
       let p = world.nav.randomPoint();
       for (let tries = 0; tries < 20 && this.bodies.some((b) => Math.hypot(b.x - p.x, b.z - p.z) < 1.2); tries++) p = world.nav.randomPoint();
-      this.bodies.push(makeBody(p.x, p.z, DIR_ANGLE[1 + Math.floor(Math.random() * 8)]));
+      this.bodies.push(makeBody(p.x, p.z, rand(0, Math.PI * 2)));
       this.brains.push(new Brain());
     }
   }

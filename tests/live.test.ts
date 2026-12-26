@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { DT, RUN_SPEED, SNAPSHOT_EVERY, TICK_RATE, WALK_SPEED } from '../shared/constants';
 import { Act } from '../shared/map';
 import type { SelfState } from '../shared/protocol';
+import { dirOf } from '../shared/sim';
 import { Live } from '../client/game/live';
 import { Round } from '../server/round';
 
@@ -41,7 +42,8 @@ function play(delay: number, jitter: number, run = false, seconds = 25) {
       if (wire[i].at <= now) wire.splice(i, 1)[0].run();
       else i++;
     }
-    const dir = [1, 1, 3, 0, 5, 7, 2, 0, 6, 8][Math.floor(now / 700) % 10];
+    const eighths = [0, 0, 2, null, 4, 6, 1, null, 5, 7][Math.floor(now / 700) % 10];
+    const dir = eighths === null ? 0 : dirOf((eighths * Math.PI) / 4 + now / 9000);
     live.advance(frame / 1000, dir, run && Math.floor(now / 2300) % 2 === 0, () => 0);
     for (const e of live.view(now, entity)) {
       const p = seen.get(e.id);

@@ -29,6 +29,35 @@ const HOODIES: Outfit[] = [
   { coat: '#9a78bd', trim: '#fbeefc', hat: '#4b2f20', band: '#3b8f8a', legs: '#363d4c', shoes: '#f6f0e2' },
 ];
 
+/** Dressed for an afternoon of culture. */
+const GALLERY: Outfit[] = [
+  { coat: '#f4f0e6', trim: '#d9503a', hat: '#2b2b3a', band: '#e3b23c', legs: '#3d4a6e', shoes: '#2a2430' },
+  { coat: '#3f6f8c', trim: '#f4e6c8', hat: '#d9503a', band: '#7a4a30', legs: '#c9b48c', shoes: '#4a2f25' },
+  { coat: '#d98a3c', trim: '#2f5f5a', hat: '#2f5f5a', band: '#f4e6c8', legs: '#4a4258', shoes: '#2d2430' },
+  { coat: '#7a5a9c', trim: '#ffd98a', hat: '#ffb52e', band: '#3f8a80', legs: '#39404a', shoes: '#f3efe2' },
+  { coat: '#4f9a78', trim: '#fff3d9', hat: '#7a3a4c', band: '#d98a3c', legs: '#5a4a3e', shoes: '#2b2320' },
+  { coat: '#d9708a', trim: '#fff3e4', hat: '#3a5a86', band: '#f4cf6b', legs: '#454a66', shoes: '#fbf4e2' },
+];
+
+function visitor(o: Outfit): Look {
+  const torso = new Kit()
+    .cyl(0.32, 0.22, 0.64, 8, o.coat, 0, -0.05, 0)
+    .cyl(0.33, 0.325, 0.08, 8, o.trim, 0, -0.07, 0)
+    // Scarf, one end over the shoulder
+    .cyl(0.26, 0.21, 0.17, 8, o.trim, 0, 0.49, 0).box(0.13, 0.36, 0.06, o.trim, 0.12, 0.2, 0.25, [-0.14, 0, 0.1])
+    // Tote bag, for the postcards
+    .box(0.09, 0.36, 0.36, o.band, 0.37, -0.16, 0, [0, 0, 0.06]).box(0.05, 0.52, 0.05, o.band, 0.18, 0.14, 0.24, [-0.16, 0, 0.55]).box(0.05, 0.52, 0.05, o.band, 0.18, 0.14, -0.24, [0.16, 0, 0.55]);
+  const head = new Kit()
+    .ball(0.27, SKIN, 0, 0.24, 0, [1, 1.02, 0.96])
+    .ball(0.055, '#e39a72', 0, 0.2, 0.27, 1, 0)
+    .ball(0.034, '#2a1f28', -0.1, 0.27, 0.235, [1, 1.35, 0.7]).ball(0.034, '#2a1f28', 0.1, 0.27, 0.235, [1, 1.35, 0.7])
+    .ball(0.045, '#eda184', -0.17, 0.17, 0.19, [1, 0.7, 0.6], 0).ball(0.045, '#eda184', 0.17, 0.17, 0.19, [1, 0.7, 0.6], 0)
+    .ball(0.275, '#5b3a2a', 0, 0.27, -0.055, [1.02, 0.98, 0.95])
+    // Beret, worn at an angle
+    .cyl(0.27, 0.27, 0.06, 10, o.hat, 0, 0.4, 0).ball(0.35, o.hat, -0.05, 0.5, 0, [1.08, 0.36, 1.05], 2).cyl(0.022, 0.015, 0.09, 5, o.hat, -0.05, 0.6, 0);
+  return { torso, head, arm: arm(o.coat, o.trim, SKIN), leg: leg(o.legs, o.shoes) };
+}
+
 function student(o: Outfit): Look {
   const torso = new Kit()
     .cyl(0.31, 0.22, 0.62, 8, o.coat, 0, -0.04, 0)
@@ -90,6 +119,22 @@ function detective(): Look {
     .cyl(0.56, 0.54, 0.05, 12, coat, 0, 0.38, 0).cyl(0.31, 0.3, 0.09, 10, '#d2402c', 0, 0.42, 0)
     .cyl(0.3, 0.24, 0.24, 10, coat, 0, 0.48, 0);
   return { torso, head, arm: arm(coat, dark, SKIN), leg: leg('#2f2a35', '#1f1a22') };
+}
+
+/** The detective's cover at the museum. Fools nobody, and is not meant to. */
+function guard(): Look {
+  const [vest, stripe, navy] = ['#f2d21f', '#eef3f4', '#27406b'];
+  const torso = new Kit()
+    .cyl(0.36, 0.23, 0.68, 8, vest, 0, -0.08, 0)
+    .cyl(0.37, 0.365, 0.09, 8, navy, 0, -0.1, 0).cyl(0.35, 0.335, 0.08, 8, stripe, 0, 0.1, 0).cyl(0.31, 0.295, 0.07, 8, stripe, 0, 0.3, 0)
+    .cyl(0.25, 0.23, 0.13, 8, navy, 0, 0.52, 0).box(0.09, 0.26, 0.05, '#1f2c46', 0, 0.3, 0.25, [-0.15, 0, 0])
+    .box(0.12, 0.17, 0.09, '#23202a', 0.33, 0, 0.16).box(0.03, 0.16, 0.03, '#23202a', 0.36, 0.14, 0.16);
+  const head = new Kit()
+    .ball(0.27, SKIN, 0, 0.24, 0, [1, 1.02, 0.96]).ball(0.07, '#e39a72', 0, 0.2, 0.27, 1, 0)
+    .ball(0.034, '#2a1f28', -0.1, 0.27, 0.235, [1, 1.1, 0.7]).ball(0.034, '#2a1f28', 0.1, 0.27, 0.235, [1, 1.1, 0.7])
+    .box(0.3, 0.07, 0.07, '#4a2f25', 0, 0.09, 0.25).ball(0.265, '#4a2f25', 0, 0.26, -0.05, [1.02, 0.95, 0.95])
+    .cyl(0.29, 0.3, 0.1, 10, '#1f2c46', 0, 0.38, 0).cyl(0.3, 0.37, 0.12, 10, navy, 0, 0.48, 0).box(0.42, 0.04, 0.2, '#1a1f2e', 0, 0.37, 0.3, [0.2, 0, 0]).ball(0.05, '#ffcf5e', 0, 0.49, 0.32, 1, 0);
+  return { torso, head, arm: arm(navy, vest, SKIN), leg: leg('#22304f', '#1a1720') };
 }
 
 /** Googly eyes and a tongue, worn over the usual face while goofing off. */
@@ -282,7 +327,10 @@ export class People {
   setOutfit(n: number, map: MapId) {
     if (`${map}${n}` === this.outfit) return;
     this.outfit = `${map}${n}`;
-    const look = this.isDetective ? detective() : map === 'school' ? student(HOODIES[n % HOODIES.length]) : townsfolk(OUTFITS[n % OUTFITS.length]);
+    const look = this.isDetective ? (map === 'museum' ? guard() : detective())
+      : map === 'school' ? student(HOODIES[n % HOODIES.length])
+      : map === 'museum' ? visitor(GALLERY[n % GALLERY.length])
+      : townsfolk(OUTFITS[n % OUTFITS.length]);
     const a = look.arm.build();
     const l = look.leg.build();
     const set = (m: THREE.InstancedMesh, g: THREE.BufferGeometry) => {

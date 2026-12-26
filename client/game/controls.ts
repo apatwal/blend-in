@@ -34,13 +34,11 @@ export function watchInputKind(signal: AbortSignal) {
 
 const RADIUS = 52;
 const DEAD = 12;
-/** The camera looks down at an angle, which squashes "up" on screen. Pushing the stick partly undoes that. */
-const SQUASH = 0.78;
 
-/** A walking stick that appears under the thumb. Reports one of eight directions, like the keyboard. */
+/** A walking stick that appears under the thumb. */
 export class Stick {
-  /** 0..7 in 45° steps clockwise from screen-right, or null when at rest. */
-  sector: number | null = null;
+  /** Clockwise from straight ahead, in radians, or null when at rest. */
+  angle: number | null = null;
   pointer: number | null = null;
   /** The thumb has moved far enough to mean it. */
   engaged = false;
@@ -52,7 +50,7 @@ export class Stick {
   start(id: number, x: number, y: number) {
     this.pointer = id;
     this.engaged = false;
-    this.sector = null;
+    this.angle = null;
     this.x = x;
     this.y = y;
     this.show(0, 0);
@@ -76,23 +74,17 @@ export class Stick {
     }
     this.show(dx, dy);
     if (d < DEAD) {
-      this.sector = null;
+      this.angle = null;
       return;
     }
     this.engaged = true;
-    const turn = Math.atan2(dy / SQUASH, dx) / (Math.PI / 4);
-    // Stay in the current sector a little past its edge, or a resting thumb would flicker between two.
-    if (this.sector !== null) {
-      const off = Math.abs(((turn - this.sector + 12) % 8) - 4);
-      if (off < 0.68) return;
-    }
-    this.sector = ((Math.round(turn) % 8) + 8) % 8;
+    this.angle = Math.atan2(dx, -dy);
   }
 
   end() {
     this.pointer = null;
     this.engaged = false;
-    this.sector = null;
+    this.angle = null;
     this.base.classList.remove('held');
     this.base.removeAttribute('style');
     this.show(0, 0);

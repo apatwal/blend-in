@@ -3,7 +3,7 @@ import { CAMP_RANGE, DETECTIVE_SPEED, GOOF_COOLDOWN, GOOF_SECONDS, POINTS, RECHA
 import { Act } from '../shared/map';
 import { WORLDS } from '../shared/maps';
 import { Press, RUN } from '../shared/protocol';
-import { Stage } from '../shared/sim';
+import { dirOf, Stage } from '../shared/sim';
 import { decodeSnapshot } from '../shared/snapshot';
 import { Round } from '../server/round';
 
@@ -64,6 +64,22 @@ describe('round', () => {
     accuse(r, npc(r, 1));
     accuse(r, npc(r, 2));
     expect(r.result).toEqual({ outcome: 'undercover', reason: 'no-guesses' });
+  });
+
+  it('does not let detectives reach through walls', () => {
+    const r = make(undefined, { map: 'museum' });
+    const e = entityOf(r, 'a');
+    const d = r.town.bodies[r.detectives[0].entity];
+    Object.assign(d, { x: -10, z: 6.5 });
+    Object.assign(r.town.bodies[e], { x: -10, z: 9.2 });
+    // An arch is no obstacle.
+    expect(WORLDS.museum.sees(-13, 6.5, -13, 9.2)).toBe(true);
+    expect(WORLDS.museum.sees(-10, 6.5, -10, 9.2)).toBe(false);
+    expect(r.tag('det', e)).toEqual({ error: 'There’s a wall in the way.' });
+    expect(r.guessesLeft).toBe(3);
+    Object.assign(d, { x: -13 });
+    Object.assign(r.town.bodies[e], { x: -13 });
+    expect(r.tag('det', e)).toMatchObject({ hit: true });
   });
 
   it('rejects tags that are out of range, too fast, or not by the detective', () => {
@@ -128,14 +144,14 @@ describe('round', () => {
     r.step();
     r.step(); // Nothing arrived in time: from here on every input is one tick late.
     for (let i = 0; i < 10; i++) { r.input('det', ++seq, 1, Press.None); r.step(); expect(b.moving).toBe(true); }
-    for (let i = 0; i < 3; i++) { r.input('det', ++seq, 5, Press.None); r.step(); }
+    for (let i = 0; i < 3; i++) { r.input('det', ++seq, dirOf(Math.PI), Press.None); r.step(); }
     expect(b.h).toBeCloseTo(Math.PI);
     for (let i = 0; i < 3; i++) { r.input('det', ++seq, 0, Press.None); r.step(); }
     expect(b.moving).toBe(false);
 
     // A client running 10% slow walks back and forth without ever appearing to stop.
     for (let i = 0; i < 600; i++) {
-      const dir = Math.floor(i / 40) % 2 ? 1 : 5;
+      const dir = Math.floor(i / 40) % 2 ? 1 : dirOf(Math.PI);
       if (i % 10) r.input('det', ++seq, dir, Press.None);
       r.step();
       if (i > 3) expect(b.moving, `tick ${i}`).toBe(true);
@@ -269,7 +285,7 @@ describe('round', () => {
       const b = r.town.bodies[r.detectives[0].entity];
       for (let i = 0; i < 60 * TICK_RATE && Math.hypot(b.x - x, b.z - z) > 0.6; i++) {
         const wp = nav.findPath(b.x, b.z, x, z).find((q) => Math.hypot(q.x - b.x, q.z - b.z) > 0.25) ?? { x, z };
-        r.input('det', ++seq, 1 + (((Math.round(Math.atan2(wp.z - b.z, wp.x - b.x) / (Math.PI / 4)) % 8) + 8) % 8), Press.None);
+        r.input('det', ++seq, dirOf(Math.atan2(wp.z - b.z, wp.x - b.x)), Press.None);
         r.step();
       }
     };
@@ -296,7 +312,7 @@ describe('round', () => {
       expect(s.r.publicState().undercoverLeft).toBe(2);
       // They can pace up and down in there, and pull faces, but not leave.
       const x = s.body('a').x;
-      for (let i = 1; i <= 200; i++) { s.r.input('a', i, 1 + (i >> 5) % 8, i === 100 ? Press.Goof : Press.None); s.r.step(); }
+      for (let i = 1; i <= 200; i++) { s.r.input('a', i, dirOf((i >> 5) * 0.8), i === 100 ? Press.Goof : Press.None); s.r.step(); }
       expect(s.body('a').x).not.toBe(x);
       expect(nav.isReachable(s.body('a').x, s.body('a').z)).toBe(false);
     });
@@ -399,7 +415,7 @@ describe('round', () => {
         const r = make(['a', 'b'], { sprint });
         const seen = new Set<number>();
         for (let i = 0; i < 60 * TICK_RATE; i++) {
-          r.input('a', i + 1, 1 + (i >> 5) % 8, RUN);
+          r.input('a', i + 1, dirOf((i >> 5) * 0.8), RUN);
           r.step();
           if (i % 6 === 0) for (const e of decodeSnapshot(r.snapshot()).entities) if (e.act === Act.Run) seen.add(e.id);
         }

@@ -1,15 +1,23 @@
-import type { Collider, Kind, Prop, PropType, Slot } from '../map';
+import { TALL, type Block, type Collider, type Kind, type Prop, type PropType, type Slot } from '../map';
 
 export const EAST = 0;
 export const SOUTH = Math.PI / 2;
 export const WEST = Math.PI;
 export const NORTH = -Math.PI / 2;
 
+/** Clear height of a square doorway, and where the curve of a round one begins. */
+export const DOOR_HEIGHT = 2.6;
+export const ARCH_SPRING = 1.3;
+
 /** Collects a map's furniture, walls and activity spots while its layout is being written down. */
 export class Plan {
   readonly props: Prop[] = [];
+  readonly blocks: Block[] = [];
   readonly colliders: Collider[] = [];
   readonly slots: Slot[] = [];
+
+  /** `ceiling` is how high the walls go. Doorways are either square or round at the top. */
+  constructor(readonly ceiling = Infinity, private readonly doorway: 'lintel' | 'arch' = 'lintel') {}
 
   /** Something to look at that nobody bumps into. */
   prop(type: PropType, x: number, z: number, w: number, d: number, turn = 0) {
@@ -18,6 +26,36 @@ export class Plan {
   box(type: PropType, x: number, z: number, w: number, d: number, turn = 0) {
     this.prop(type, x, z, w, d, turn);
     this.colliders.push({ x, z, w, d });
+    const hi = type === 'wall' ? this.ceiling : TALL[type];
+    if (hi) this.blocks.push({ x, z, w, d, lo: 0, hi, clear: type === 'bars' });
+  }
+  /** Something overhead or invisible that the view still stops at. */
+  block(x: number, z: number, w: number, d: number, lo: number, hi: number) {
+    this.blocks.push({ x, z, w, d, lo, hi });
+  }
+  /** An east-west wall at `z`, with doorways cut out of it. */
+  wallX(z: number, from: number, to: number, thick: number, doors: [number, number][] = []) {
+    this.wall(from, to, doors, (at, length, type) => (type ? this.prop(type, at, z, length, thick) : this.box('wall', at, z, length, thick)), (at, length, lo) => this.block(at, z, length, thick, lo, this.ceiling));
+  }
+  /** A north-south wall at `x`. */
+  wallZ(x: number, from: number, to: number, thick: number, doors: [number, number][] = []) {
+    this.wall(from, to, doors, (at, length, type) => (type ? this.prop(type, x, at, thick, length, 1) : this.box('wall', x, at, thick, length)), (at, length, lo) => this.block(x, at, thick, length, lo, this.ceiling));
+  }
+  private wall(from: number, to: number, doors: [number, number][], put: (at: number, length: number, type?: PropType) => void, block: (at: number, length: number, lo: number) => void) {
+    let at = from;
+    for (const [a, b] of doors) {
+      if (a > at) put((at + a) / 2, a - at);
+      put((a + b) / 2, b - a, this.doorway);
+      if (this.doorway === 'lintel') block((a + b) / 2, b - a, DOOR_HEIGHT);
+      else {
+        // A round top, in three steps.
+        const r = (b - a) / 2;
+        block((a + b) / 2, r, ARCH_SPRING + r * 0.86);
+        for (const s of [-0.75, 0.75]) block((a + b) / 2 + s * r, r / 2, ARCH_SPRING + r * 0.4);
+      }
+      at = b;
+    }
+    if (to > at) put((at + to) / 2, to - at);
   }
   round(type: PropType, x: number, z: number, r: number) {
     this.prop(type, x, z, r * 2, r * 2);

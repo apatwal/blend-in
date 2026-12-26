@@ -1,6 +1,6 @@
 # Blend In
 
-A multiplayer party game for the browser. One player is the detective. Everyone else hides in a town square full of identical NPCs, runs a few errands, and tries to look like nobody in particular.
+A multiplayer party game for the browser. One player is the detective. Everyone else hides in a town square, a school or a museum full of identical NPCs, runs a few errands, and tries to look like nobody in particular.
 
 Friends join with a link, on a computer or a phone. There is nothing to install and no account to make.
 
@@ -91,24 +91,26 @@ Rooms live in memory. Restarting the server ends every game in progress. Run a s
 
 | On a computer | Undercover | Detective |
 |---|---|---|
+| Look around | Click, then move the mouse. `Esc` frees it. Dragging works too | The same |
 | Walk | `WASD` or arrow keys | `WASD` or arrow keys |
-| Act | `E` to sit, order, feed ducks… | Click a character, or `Space` to tag the marked one |
+| Act | `E` to sit, order, feed ducks… | Click or `Space` to tag the marked character: the one in the crosshair, or else the nearest |
 | Also | `Space` to goof off | `Q` to switch between people nearby |
 | Run | Hold `Shift` | Hold `Shift` |
-| Zoom | Mouse wheel | Mouse wheel |
+| Zoom | Mouse wheel, or `V` for first person | Mouse wheel, or `V` for first person |
 
 | On a phone | Undercover | Detective |
 |---|---|---|
+| Look around | Drag anywhere on the right | Drag anywhere on the right |
 | Walk | Drag anywhere on the left | Drag anywhere on the left |
 | Act | **Do it** | Tap a character to mark them, then **Tag** |
 | Also | **Goof** | **Next** to switch between people nearby |
 | Run | Hold **Run** | Hold **Run** |
 | Zoom | Pinch | Pinch |
 
-Phones work upright or sideways. Sideways shows more of the square.
+Phones work upright or sideways. Sideways shows more of what is around you.
 
 - The detective starts blindfolded for 8 seconds while everyone gets into character.
-- To tag somebody the detective has to be close. A wrong guess costs one attempt, and that NPC is marked as cleared.
+- To tag somebody the detective has to be close, with no wall in between. A wrong guess costs one attempt, and that NPC is marked as cleared.
 - **The detective wins** by catching everybody. **Undercover wins** when time runs out or the detective has no guesses left.
 - The next detective is whoever has done it least.
 
@@ -116,13 +118,14 @@ Phones work upright or sideways. Sideways shows more of the square.
 
 **Running.** Everybody has a sprint bar that lasts 3 seconds and refills in 12. NPCs break into a run now and then too, so running doesn't prove anything.
 
-**Minimap.** Shows you, the detectives and your errands. It never shows other undercover players.
+**Minimap.** Shows you and which way you are looking, the detectives and your errands. North is always up. It never shows other undercover players.
 
 ### Maps
 
 The host picks the map in the lobby.
 
 - **Town Square.** Get caught and you're out for the round.
+- **Museum of Odd Art.** Nine rooms joined by arches, with the detective dressed as a guard. Get caught and you're out for the round.
 - **South Brunswick High.** Get caught and you're off to **Manny's Room**.
   - The detective has to walk you there. You trail along behind, and slip away if it takes longer than 25 seconds.
   - A friend who is still free can let everybody out by pressing `E` at the door. NPCs peek in at that door too, so standing there proves nothing.
@@ -170,11 +173,13 @@ The server decides everything: positions, collisions, objectives, tags, the cloc
 
 **What network traffic gives away.** Every client gets the same snapshot, in which a character is an id, an activity, a facing and a position. Ids are shuffled every round, and the only person told which character is yours is you. Goofing off is a giveaway on purpose. A detective who modified their browser could keep following that character by its id until the round ends.
 
-**Why movement doesn't give you away.** NPCs steer by pressing the same virtual keys as players: eight directions, the same walking speed and sprint bar, and one "interact" button with the same range and timing.
+**Why movement doesn't give you away.** NPCs steer the way players do. Each has an imaginary camera that it turns in sweeps, like somebody with a mouse, and holds one of the same eight key directions relative to it. Walking speed, sprint bar and the "interact" button, with its range and timing, are the same too. Where a player is looking is never sent to anybody.
+
+**Why the camera stays indoors.** It hangs on a stick behind your head that gets shorter when a wall is in the way, so nobody can peek into the next room. Looking around is not policed by the server, which sends everybody all positions.
 
 Your own character moves immediately and is corrected if the server disagrees. Everyone else is drawn 130 ms in the past so they glide between updates.
 
-**Adding a map** takes a layout in `shared/maps/`, an entry in `shared/maps/index.ts`, and a `Scenery` class in `client/game/` to draw it. The tests then check it by themselves: that everything is reachable, that NPCs use all of it, and that nobody gets stuck.
+**Adding a map** takes a layout in `shared/maps/`, an entry in `shared/maps/index.ts`, and a `Scenery` class in `client/game/` to draw it. Things too tall to see past are listed in `TALL` in `shared/map.ts`: cameras stop at them and detectives can't tag through them. The tests then check it by themselves: that everything is reachable, that no camera ends up inside a wall, that NPCs use all of it, and that nobody gets stuck.
 
 ## Tests
 
@@ -188,4 +193,4 @@ The browser test needs Google Chrome and, once, `npx playwright install webkit`.
 
 ## Credits
 
-All models, animations, music and sounds are original and generated in code. The typefaces are Bagel Fat One and Figtree, both under the SIL Open Font License.
+All models, paintings, animations, music and sounds are original and generated in code. The typefaces are Bagel Fat One and Figtree, both under the SIL Open Font License.

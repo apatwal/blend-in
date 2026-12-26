@@ -207,6 +207,8 @@ export class Round {
     if (this.cleared.includes(entity)) return { error: 'Already proven innocent.' };
     const me = this.town.bodies[by.entity];
     if (Math.hypot(me.x - body.x, me.z - body.z) > TAG_RANGE + TAG_LENIENCY) return { error: 'Too far away. Get closer.' };
+    // Lenient around corners too, for the same reason.
+    if (!this.world.sees(me.x, me.z, body.x, body.z, TAG_LENIENCY / 2)) return { error: 'There’s a wall in the way.' };
 
     by.cooldown = TAG_COOLDOWN;
     const caught = this.remaining.find((p) => p.entity === entity) ?? null;

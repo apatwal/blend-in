@@ -112,7 +112,7 @@ kbd {
 .away { opacity: .55; }
 .kick { width: 28px; height: 28px; border-radius: 8px; font-size: 20px; line-height: 1; color: var(--cream-dim); }
 .kick:hover { background: var(--tomato); color: var(--ink); }
-.maps { display: flex; gap: 8px; }
+.maps { display: flex; flex-wrap: wrap; gap: 8px; }
 .maps button { flex: 1; padding: 11px 10px; border-radius: 11px; background: var(--green-2); color: var(--cream-dim); font-weight: 700; font-size: 15px; line-height: 1.2; }
 .maps button:hover:not(:disabled, [aria-checked='true']) { background: var(--green-3); }
 .maps button[aria-checked='true'] { background: var(--cream); color: var(--ink); }
@@ -162,8 +162,9 @@ kbd {
 .roster .detective span, .roster .detective small { color: var(--marigold); font-weight: 700; }
 .roster .towed small, .roster .jailed small { color: #ffb9c6; }
 .roster .caught span { text-decoration: line-through; color: var(--cream-dim); }
-.minimap { position: absolute; left: var(--l); bottom: var(--b); width: 224px; height: 134px; filter: drop-shadow(0 3px 8px rgb(35 15 40 / .45)); }
-.minimap { background: radial-gradient(closest-side, rgb(15 61 56 / .92), rgb(15 61 56 / .74) 88%, transparent); border-radius: 50%; }
+.minimap { position: absolute; left: var(--l); bottom: var(--b); width: 164px; height: 164px; border-radius: 14px; background: rgb(15 61 56 / .86); box-shadow: 0 0 0 1.5px rgb(247 236 212 / .38), 0 8px 20px rgb(35 15 40 / .35); }
+.crosshair { position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 2px solid rgb(255 253 245 / .85); box-shadow: 0 0 0 1.5px rgb(43 26 38 / .4), inset 0 0 0 1.5px rgb(43 26 38 / .4); }
+.crosshair::after { content: ''; position: absolute; inset: 9px; border-radius: 50%; background: #fffdf5; box-shadow: 0 0 0 1px rgb(43 26 38 / .5); }
 .stamina { position: absolute; bottom: var(--b); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 99px; background: rgb(40 24 52 / .66); font-size: 13px; transition: opacity .4s; }
 .stamina .bar { width: 190px; }
 .stamina .bar i { background: var(--mint); }
@@ -303,7 +304,7 @@ summary { cursor: pointer; width: max-content; }
   .players { max-height: none; }
   .settings { grid-template-columns: minmax(0, 1fr); font-size: 16px; }
   .settings button { width: 40px; height: 40px; }
-  .minimap { left: auto; bottom: auto; top: calc(var(--t) + 48px); right: var(--r); width: 118px; height: 72px; }
+  .minimap { left: auto; bottom: auto; top: calc(var(--t) + 48px); right: var(--r); width: 92px; height: 92px; border-radius: 11px; }
   .kick { width: 40px; height: 36px; }
   .chip { padding: 8px 13px; font-size: 13.5px; }
 
@@ -349,7 +350,6 @@ summary { cursor: pointer; width: max-content; }
 @media (max-height: 500px) and (orientation: landscape) {
   .home > *, .lobby { max-width: 460px; }
   .logo { font-size: 60px; }
-  .minimap { width: 150px; height: 90px; }
   .action { bottom: var(--b); max-width: calc(100vw - 400px); text-align: center; }
   .briefing { bottom: calc(var(--b) + 58px); }
   .toasts { top: calc(var(--t) + 66px); }

@@ -109,19 +109,21 @@ function Action() {
   const target = useApp((s) => s.target);
   const touch = useApp((s) => s.touch);
   const custody = useApp((s) => s.custody);
+  const captured = useApp((s) => s.captured);
+  const look = captured ? <><kbd>Esc</kbd> free the mouse</> : <><kbd>Click</kbd> to look around</>;
   if (role === 'detective') {
     if (target === 'none') {
       return touch
-        ? <p className="hint">Drag to walk · tap somebody to mark them</p>
-        : <p className="hint"><kbd>WASD</kbd> walk · <kbd>Click</kbd> or <kbd>Space</kbd> tag · <kbd>Q</kbd> switch target</p>;
+        ? <p className="hint">Left thumb walks, right thumb looks · tap somebody to mark them</p>
+        : <p className="hint">{look} · <kbd>WASD</kbd> walk · {captured ? <kbd>Click</kbd> : <kbd>Space</kbd>} tag · <kbd>Q</kbd> switch target</p>;
     }
     if (target === 'far') return <p className="prompt cold">Too far away</p>;
-    return touch ? null : <p className="prompt hot"><kbd>Space</kbd> Tag this one</p>;
+    return touch ? null : <p className="prompt hot">{captured ? <kbd>Click</kbd> : <kbd>Space</kbd>} Tag this one</p>;
   }
   if (role === 'spectator') {
     return touch
-      ? <p className="hint">You’re watching. Drag to look around · pinch to zoom</p>
-      : <p className="hint">You’re watching. <kbd>WASD</kbd> look around · scroll to zoom</p>;
+      ? <p className="hint">You’re watching. Left thumb moves, right thumb turns · pinch to zoom</p>
+      : <p className="hint">You’re watching. {look} · <kbd>WASD</kbd> move · scroll to zoom</p>;
   }
   if (progress) {
     return (
@@ -136,8 +138,8 @@ function Action() {
   if (custody.state === 2) return <p className="hint">{touch ? 'Drag to pace up and down' : <><kbd>WASD</kbd> pace up and down · <kbd>Space</kbd> pull a face</>}</p>;
   if (prompt) return <p className={`prompt ${prompt.onList || prompt.rescue ? 'hot' : ''}`}>{!touch && <kbd>E</kbd>} {prompt.label}{prompt.rescue ? <em>rescue</em> : prompt.onList && <em>on your list</em>}</p>;
   return touch
-    ? <p className="hint">Drag to walk · pinch to zoom</p>
-    : <p className="hint"><kbd>WASD</kbd> walk · <kbd>E</kbd> use things · <kbd>Space</kbd> goof off</p>;
+    ? <p className="hint">Left thumb walks, right thumb looks · pinch to zoom</p>
+    : <p className="hint">{look} · <kbd>WASD</kbd> walk · <kbd>E</kbd> use things · <kbd>Space</kbd> goof off</p>;
 }
 
 /** Fires on touch-down. The click handler only serves assistive tech, which sends clicks without a pointer. */
@@ -202,6 +204,7 @@ export function Hud() {
   const names = round.detectives.map((d) => players.find((p) => p.id === d.id)?.name).filter((n) => n !== undefined);
   const partners = round.detectives.filter((d) => d.id !== me).map((d) => players.find((p) => p.id === d.id)?.name).filter((n) => n !== undefined);
   const several = round.detectives.length > 1;
+  const aiming = useApp((s) => s.captured && s.role.role === 'detective');
   // A button that disappears mid-press never sends its release.
   useEffect(() => () => { controls.run = false; }, []);
 
@@ -217,6 +220,7 @@ export function Hud() {
   }
   return (
     <div className={`hud ${touch ? 'touch' : ''}`}>
+      {aiming && <i className="crosshair" aria-hidden />}
       <div className={`timer ${phase === 'playing' && time <= 15 ? 'late' : ''}`} role="timer">
         <small>{phase === 'countdown' ? (several ? 'Detectives arrive in' : 'Detective arrives in') : `Round ${round.number}`}</small>
         <b>{phase === 'countdown' ? time : clock(time)}</b>
@@ -229,7 +233,7 @@ export function Hud() {
       {phase === 'countdown' && role === 'undercover' && (
         <div className="briefing">
           <h2>You’re undercover</h2>
-          <p>Find yourself, then act natural. {joinNames(names) || 'The detective'} can’t see you yet.</p>
+          <p>That’s you, right in front. Act natural. {joinNames(names) || 'The detective'} can’t see you yet.</p>
         </div>
       )}
       {status === 'caught' && <div className="briefing caught"><h2>Cover blown</h2><p>Enjoy the show. No hints to the others!</p></div>}

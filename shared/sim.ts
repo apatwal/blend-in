@@ -1,4 +1,4 @@
-import { DT, RECHARGE_SECONDS, RUN_SPEED, SECOND_WIND, SPRINT_SECONDS, STAMINA, WALK_SPEED } from './constants';
+import { DT, HEADINGS, RECHARGE_SECONDS, RUN_SPEED, SECOND_WIND, SPRINT_SECONDS, STAMINA, WALK_SPEED } from './constants';
 import { Act, kindInfo } from './map';
 import type { World } from './world';
 
@@ -41,9 +41,13 @@ export function makeBody(x: number, z: number, h: number, speed = WALK_SPEED): B
   return { x, z, h, speed, moving: false, stage: Stage.Free, slot: -1, t: 0, armed: true, daze: 0, goof: 0, sprint: 0, stamina: STAMINA, winded: false, running: false };
 }
 
-/** Direction input: 0 is "none", 1..8 are 45° steps from +x towards +z. */
+/** Direction input: 0 is "none", 1..HEADINGS are even steps from +x towards +z. */
 export type Dir = number;
-export const DIR_ANGLE = [0, 0, 1, 2, 3, 4, 5, 6, 7].map((k) => (k * Math.PI) / 4);
+export const DIR_ANGLE = Array.from({ length: HEADINGS + 1 }, (_, k) => (Math.max(0, k - 1) * Math.PI * 2) / HEADINGS);
+/** The direction input nearest to an angle. */
+export const dirOf = (angle: number): Dir => 1 + (((Math.round((angle * HEADINGS) / (Math.PI * 2)) % HEADINGS) + HEADINGS) % HEADINGS);
+/** The same angle, between -π and π. */
+export const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
 const DIR_X = DIR_ANGLE.map(Math.cos);
 const DIR_Z = DIR_ANGLE.map(Math.sin);
 

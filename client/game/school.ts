@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import type { Prop } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
+import { DOOR_HEIGHT } from '../../shared/maps/plan';
 import { Kit } from './kit';
-import { lettering, Scenery } from './scenery';
+import { board, INDOORS, lettering, Scenery } from './scenery';
 
 const HALF = WORLDS.school.half;
+const TOP = WORLDS.school.ceiling;
 const C = {
   black: '#26231f', gold: '#e3b23c', goldLight: '#f4cf6b', cream: '#f3e9cf', plaster: '#ecdfc0', brick: '#b5614a', brickDark: '#8f4837',
   wood: '#b67b46', woodLight: '#d9a468', woodDark: '#7d5130', steel: '#9aa6a8', steelDark: '#5e6a6e', white: '#fbf8ef',
@@ -69,35 +71,54 @@ function floors(k: Kit) {
   k.disc(2.12, 40, C.black, 0, 0.046, 1);
 }
 
-function shell(k: Kit, glow: Kit) {
+/** Outside walls with windows, and the ceilings. */
+function shell(k: Kit, glow: Kit, roof: Kit, lights: Kit) {
+  const windows = [
+    [-20.8, -11.2, -8.4, 1.2, 10.9, 20.8],
+    [-19, -15.8, -12.6, -6.4, 6.8, 10, 13.2, 16.4, 19.6],
+    [-19.6, -4, 4, 19.6],
+    [-19.6, -16.4, 0, 8, 17.4],
+  ];
+  // North, west, south, east: each wall is built facing the viewer, then turned into place.
+  windows.forEach((at, side) => {
+    k.origin(0, 0, 0, (side * Math.PI) / 2);
+    glow.origin(0, 0, 0, (side * Math.PI) / 2);
+    const z = -HALF - 0.3;
+    k.box(45.1, TOP, 0.5, C.plaster, 0, 0, z).box(45.1, 0.5, 0.56, C.black, 0, 0, z).box(45.1, 0.14, 0.58, C.gold, 0, 0.5, z).box(45.8, 0.28, 0.8, C.brick, 0, TOP, z);
+    for (const x of at) {
+      k.box(2.1, 1.5, 0.12, C.white, x, 1.72, -HALF - 0.02);
+      glow.box(1.84, 1.24, 0.16, '#a9d3dc', x, 1.85, -HALF - 0.02);
+      k.box(0.08, 1.24, 0.2, C.white, x, 1.85, -HALF - 0.02);
+    }
+  });
+  // The front doors, at the end of the lobby.
   k.origin();
   glow.origin();
-  const H = 3.7;
-  // Far walls stand tall; near ones are only a kerb.
-  for (const side of [0, 1]) {
-    const turn = side ? Math.PI / 2 : 0;
-    const at = (o: number, y: number, out: number): [number, number, number] => (side ? [-HALF - out, y, o] : [o, y, -HALF - out]);
-    const slab = (len: number, h: number, d: number, color: string, o: number, y: number, out: number, kit = k) =>
-      kit.add(new THREE.BoxGeometry(len, h, d), color, { at: at(o, y + h / 2, out), rot: [0, turn, 0] });
-    slab(45.6, H, 0.5, C.plaster, 0, 0, 0.3);
-    slab(45.6, 0.5, 0.56, C.black, 0, 0, 0.3);
-    slab(45.6, 0.14, 0.58, C.gold, 0, 0.5, 0.3);
-    slab(45.8, 0.28, 0.8, C.brick, 0, H, 0.3);
-    const windows = side ? [-19.6, -16.4, -13.2, -10, -6.8, 6.4, 12.6, 15.8, 19] : [-20.8, -11.2, -8.4, 1.2, 10.9, 20.8];
-    for (const o of windows) {
-      slab(2.1, 1.5, 0.12, C.white, o, 1.72, 0.02);
-      slab(1.84, 1.24, 0.16, '#a9d3dc', o, 1.85, 0.02, glow);
-      slab(0.08, 1.24, 0.2, C.white, o, 1.85, 0.02);
-    }
+  k.box(4.6, 2.75, 0.2, C.black, 0, 0, HALF - 0.02);
+  for (const x of [-1.05, 1.05]) {
+    k.box(1.9, 2.5, 0.26, C.gold, x, 0.05, HALF - 0.02).box(0.08, 0.5, 0.36, C.steel, x * 0.24, 1, HALF - 0.03);
+    glow.box(1.5, 1.5, 0.3, '#bfe0e6', x, 0.85, HALF - 0.02);
   }
-  k.box(45.6, 0.42, 0.5, C.brick, 0, 0, HALF + 0.35).box(0.5, 0.42, 45.6, C.brick, HALF + 0.35, 0, 0);
-  k.box(45.6, 0.1, 0.6, C.cream, 0, 0.4, HALF + 0.35).box(0.6, 0.1, 45.6, C.cream, HALF + 0.35, 0.4, 0);
+  roof.origin();
+  lights.origin();
+  roof.add(new THREE.PlaneGeometry(HALF * 2 + 0.4, HALF * 2 + 0.4), '#f6f0de', { at: [0, TOP, 0], rot: [Math.PI / 2, 0, 0] });
+  // Ceiling tiles, and a light in every third one.
+  for (let i = -21; i <= 21; i++) {
+    roof.box(0.05, 0.03, HALF * 2, '#ddd3b8', i, TOP - 0.03, 0).box(HALF * 2, 0.03, 0.05, '#ddd3b8', 0, TOP - 0.03, i);
+  }
+  for (let x = -19.5; x < 22; x += 4) for (let z = -19.5; z < 22; z += 4) lights.box(1.9, 0.04, 0.9, '#fffbe8', x, TOP - 0.06, z);
 }
 
 function chair(k: Kit, x: number, z: number, color: string, back: [number, number]) {
   k.box(0.44, 0.06, 0.44, color, x, 0.44, z);
   k.box(back[0] ? 0.06 : 0.44, 0.5, back[0] ? 0.44 : 0.06, color, x + back[0] * 0.22, 0.5, z + back[1] * 0.22);
   for (const a of [-0.17, 0.17]) for (const b of [-0.17, 0.17]) k.box(0.05, 0.44, 0.05, C.steelDark, x + a, 0, z + b);
+}
+
+/** Plaster above, black and gold below, on both sides. */
+function wall(k: Kit, w: number, h: number, d: number, y = 0) {
+  k.box(w, h, d, C.plaster, 0, y, 0);
+  if (!y) k.box(w + 0.03, 0.92, d + 0.04, '#d9c391').box(w + 0.03, 0.22, d + 0.07, C.black).box(w + 0.03, 0.09, d + 0.07, C.gold, 0, 0.9, 0);
 }
 
 function draw(k: Kit, glow: Kit, p: Prop, i: number) {
@@ -108,18 +129,27 @@ function draw(k: Kit, glow: Kit, p: Prop, i: number) {
   glow.origin(p.x, 0, p.z, turn);
   switch (p.type) {
     case 'wall':
-      k.box(w, 0.86, d, C.plaster).box(w + 0.04, 0.2, d + 0.04, C.black).box(w + 0.08, 0.1, d + 0.08, C.gold, 0, 0.84, 0);
+      if (w > d) wall(k, w, TOP, d);
+      else {
+        k.origin(p.x, 0, p.z, Math.PI / 2);
+        wall(k, d, TOP, w);
+      }
+      break;
+    case 'lintel':
+      wall(k, w, TOP - DOOR_HEIGHT, d, DOOR_HEIGHT);
+      for (const x of [-w / 2, w / 2]) k.box(0.14, DOOR_HEIGHT + 0.07, d + 0.14, C.black, x, 0, 0);
+      k.box(w + 0.14, 0.14, d + 0.14, C.black, 0, DOOR_HEIGHT - 0.07, 0);
       break;
     case 'bars': {
       const long = Math.max(w, d);
       const alongX = w >= d;
       const place = (o: number): [number, number] => (alongX ? [o, 0] : [0, o]);
       k.box(w, 0.42, d, '#3d3346').box(w + 0.06, 0.07, d + 0.06, C.gold, 0, 0.42, 0);
-      k.box(alongX ? long : 0.12, 0.1, alongX ? 0.12 : long, C.steelDark, 0, 1.72, 0);
+      for (const y of [1.72, 2.9]) k.box(alongX ? long : 0.12, 0.1, alongX ? 0.12 : long, C.steelDark, 0, y, 0);
       const n = Math.round(long / 0.42);
       for (let q = 0; q <= n; q++) {
         const [x, z] = place(-long / 2 + (long * q) / n);
-        k.cyl(0.035, 0.035, 1.3, 5, C.steelDark, x, 0.46, z);
+        k.cyl(0.035, 0.035, 2.46, 5, C.steelDark, x, 0.46, z);
       }
       if (p.turn === 2) {
         // The door, seen from the hallway. This side is local -z.
@@ -128,13 +158,13 @@ function draw(k: Kit, glow: Kit, p: Prop, i: number) {
         for (const x of [-0.27, 0, 0.27]) k.box(0.05, 0.44, 0.34, C.black, x, 1.24, -0.08);
         k.ball(0.08, C.gold, -0.62, 0.92, -0.25);
         k.box(1.3, 0.3, 0.05, C.cream, 0, 0.42, -0.22, [0, 0, 0.05]);
-        for (const x of [-2.3, 2.3]) k.box(0.16, 2.5, 0.16, C.black, x, 0, -0.05);
+        for (const x of [-2.3, 2.3]) k.box(0.16, 3.2, 0.16, C.black, x, 0, -0.05);
       }
       break;
     }
     case 'lockers': {
       const n = Math.round(w / 0.5);
-      const h = p.turn ? 1.95 : 1.5;
+      const h = 1.95;
       k.box(w, h, d, C.black);
       for (let q = 0; q < n; q++) {
         const x = -w / 2 + (w / n) * (q + 0.5);
@@ -255,8 +285,8 @@ function draw(k: Kit, glow: Kit, p: Prop, i: number) {
       break;
     case 'viking': {
       k.cyl(1.3, 1.3, 0.22, 10, C.black).cyl(1.16, 1.06, 0.62, 10, C.cream, 0, 0.22, 0).cyl(1.14, 1.14, 0.1, 10, C.gold, 0, 0.84, 0);
-      // Turned towards the front doors and, happily, the camera.
-      k.origin(p.x, 0.94, p.z, Math.PI / 4);
+      // Facing the front doors.
+      k.origin(p.x, 0.94, p.z, 0);
       for (const x of [-0.22, 0.22]) k.cyl(0.17, 0.2, 0.6, 7, C.bronzeDark, x, 0, 0).box(0.3, 0.16, 0.46, C.bronzeDark, x, 0, 0.07);
       k.cyl(0.62, 0.42, 1.05, 9, C.bronze, 0, 0.5, 0).cyl(0.56, 0.54, 0.13, 9, C.gold, 0, 0.78, 0).cyl(0.52, 0.4, 0.28, 9, C.bronzeDark, 0, 1.42, 0);
       k.ball(0.36, C.bronzeLight, 0, 1.9, 0).add(new THREE.ConeGeometry(0.33, 0.68, 7), C.goldLight, { at: [0, 1.6, 0.2], rot: [Math.PI - 0.2, 0, 0] }).ball(0.09, C.bronzeDark, 0, 1.92, 0.35, 1, 0);
@@ -302,31 +332,39 @@ function draw(k: Kit, glow: Kit, p: Prop, i: number) {
 }
 
 export class SchoolScenery extends Scenery {
-  private readonly hand: THREE.Mesh;
+  private readonly hands: THREE.Mesh[] = [];
   private readonly balls: THREE.Mesh[] = [];
   private readonly bubbles: THREE.InstancedMesh;
   private readonly notes: THREE.Mesh[] = [];
   private readonly o = new THREE.Object3D();
 
   constructor(scene: THREE.Scene) {
-    super(scene, WORLDS.school, [[-14, -11], [9, -13], [18, -7.5], [0, 10]]);
+    super(scene, WORLDS.school, [[-14, -11], [9, -13], [18, -7.5], [0, 10]], INDOORS);
     const k = new Kit();
     const glow = new Kit();
+    const roof = new Kit();
+    const lights = new Kit();
     floors(k);
-    shell(k, glow);
+    shell(k, glow, roof, lights);
     this.world.props.forEach((p, i) => draw(k, glow, p, i));
-    this.build(k, glow);
+    this.build(k, glow, roof, lights);
     this.words();
 
-    // The hall clock shows how much of the round is left.
+    // A clock at either end of the hallway shows how much of the round is left.
     const face = new Kit().cyl(0.8, 0.8, 0.08, 20, C.black).cyl(0.7, 0.7, 0.12, 20, C.white);
     for (let i = 0; i < 12; i++) face.box(0.06, 0.14, i % 3 ? 0.1 : 0.18, C.black, Math.sin((i * Math.PI) / 6) * 0.57, 0, Math.cos((i * Math.PI) / 6) * 0.57, [0, (i * Math.PI) / 6, 0]);
-    const clock = new THREE.Group();
-    clock.position.set(-1.9, 2.75, -21.95);
-    this.hand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.55, 0.05).translate(0, 0.22, 0), new THREE.MeshBasicMaterial({ color: '#c33d25' }));
-    this.hand.position.z = 0.15;
-    clock.add(new THREE.Mesh(face.build().rotateX(Math.PI / 2), this.plain), this.hand);
-    this.group.add(clock);
+    const faceGeo = face.build().rotateX(Math.PI / 2);
+    for (const side of [-1, 1]) {
+      const clock = new THREE.Group();
+      clock.scale.setScalar(0.72);
+      clock.position.set(side * 21.93, side < 0 ? 3.05 : 2.75, side < 0 ? -3.2 : -0.5);
+      clock.rotation.y = -side * (Math.PI / 2);
+      const hand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.55, 0.05).translate(0, 0.22, 0), new THREE.MeshBasicMaterial({ color: '#c33d25' }));
+      hand.position.z = 0.15;
+      clock.add(new THREE.Mesh(faceGeo, this.plain), hand);
+      this.hands.push(hand);
+      this.group.add(clock);
+    }
 
     const ball = new Kit().ball(0.2, '#e3762c', 0, 0, 0, 1, 2).box(0.41, 0.02, 0.41, C.black, 0, -0.01, 0).build();
     for (let i = 0; i < 3; i++) {
@@ -348,35 +386,45 @@ export class SchoolScenery extends Scenery {
   }
 
   private words() {
-    const board = (map: THREE.Texture, w: number, h: number) => new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
-    /** On a wall: facing +z, or +x for the west wall. */
-    const sign = (text: string, bg: string, x: number, y: number, z: number, w: number, west = false, color = C.goldLight, size = 78) => {
+    /** On a wall. `turn` is the way it faces, in quarter turns: 0 = south, 1 = east, 2 = north, 3 = west. */
+    const sign = (text: string, bg: string, x: number, y: number, z: number, w: number, turn = 0, color = C.goldLight, size = 78) => {
       const m = board(lettering(text, bg, color, 768, 128, size), w, w / 6);
       m.position.set(x, y, z);
-      if (west) m.rotation.y = Math.PI / 2;
+      m.rotation.y = (turn * Math.PI) / 2;
       this.group.add(m);
     };
-    const floor = (text: string, color: string, x: number, z: number, w: number, h: number, size: number, turn = 0) => {
+    const floor = (text: string, color: string, x: number, z: number, w: number, h: number, size: number) => {
       const m = board(lettering(text, null, color, 1024, Math.round((1024 * h) / w), size), w, h);
-      m.rotation.set(-Math.PI / 2, 0, turn);
+      m.rotation.x = -Math.PI / 2;
       m.position.set(x, 0.06, z);
       m.renderOrder = 1;
       this.group.add(m);
     };
-    sign('MANNY’S ROOM', '#7a2f22', 18, 2.42, -3.78, 4.8, false, '#fff0d2');
-    sign('CLASSROOM', C.black, -16, 3.24, -21.98, 3.6);
-    sign('SCIENCE LAB', C.black, -5.6, 3.2, -21.98, 3.6);
-    sign('LIBRARY', C.black, 11, 3.34, -21.98, 3.4);
-    sign('CAFETERIA', C.black, -21.98, 3.2, 9.6, 3.4, true);
-    sign('SOUTH BRUNSWICK HIGH', C.black, -21.97, 2.95, -0.5, 7, true, C.goldLight, 60);
-    // The seal is turned to face whoever is looking.
-    floor('SB', C.goldLight, 0, 1, 4, 2.4, 420, Math.PI / 4);
+    sign('MANNY’S ROOM', '#7a2f22', 18, 2.62, -3.78, 4.8, 0, '#fff0d2');
+    // Above both sides of every door: where it leads.
+    const door = (x: number, z: number, there: string, back: string, turn: number) => {
+      const [nx, nz] = turn % 2 ? [0.18, 0] : [0, 0.18];
+      sign(there, C.black, x + nx, 3.16, z + nz, 2.8, turn);
+      sign(back, C.black, x - nx, 3.16, z - nz, 2.8, turn + 2);
+    };
+    door(-16, -4, 'CLASSROOM', 'HALLWAY', 0);
+    door(-3.7, -4, 'SCIENCE LAB', 'HALLWAY', 0);
+    door(8, -4, 'LIBRARY', 'HALLWAY', 0);
+    door(-14.3, 3, 'HALLWAY', 'CAFETERIA', 0);
+    door(13.7, 3, 'HALLWAY', 'GYM', 0);
+    door(-9.5, -18.1, 'CLASSROOM', 'SCIENCE LAB', 1);
+    door(2, -18.1, 'SCIENCE LAB', 'LIBRARY', 1);
+    door(-6, 11.7, 'CAFETERIA', 'LOBBY', 1);
+    door(6, 11.7, 'LOBBY', 'GYM', 1);
+    sign('SOUTH BRUNSWICK HIGH', C.black, -21.97, 2.95, 0.5, 5.4, 1, C.goldLight, 60);
+    sign('GO VIKINGS!', C.black, 0, 3.22, 21.9, 4, 2);
+    floor('SB', C.goldLight, 0, 1, 4, 2.4, 420);
     floor('VIKINGS', C.black, 12, 11.7, 4, 1.4, 210);
     floor('SOUTH BRUNSWICK HIGH SCHOOL\nHOME OF THE VIKINGS', C.black, 0, 19.7, 8, 1.6, 54);
   }
 
   animate(t: number, left: number) {
-    this.hand.rotation.z = left * Math.PI * 2;
+    for (const h of this.hands) h.rotation.z = left * Math.PI * 2;
     // Free throws that nobody in particular is taking.
     this.balls.forEach((b, i) => {
       if (i === 2) {

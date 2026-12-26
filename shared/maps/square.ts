@@ -1,24 +1,32 @@
 import { World } from '../world';
+import type { PropType } from '../map';
 import { EAST, NORTH, Plan, WEST } from './plan';
 
 const HALF = 22;
 const p = new Plan();
 
-// --- Buildings: along the two far edges, so they never hide anybody from the camera. ---
+/** A building with an awning over its shopfront. */
+function shop(type: PropType, x: number, z: number, w: number, d: number, turn = 0) {
+  p.box(type, x, z, w, d, turn);
+  if (turn) p.block(x + w / 2 + 0.55, z, 1.1, d, 2, 2.75);
+  else p.block(x, z + d / 2 + 0.55, w, 1.1, 2, 2.75);
+}
+
+// --- Buildings along two sides. The other two look out on the street. ---
 p.box('tower', -19.5, -19.5, 5, 5);
-p.box('cafe', -11, -19.5, 10, 5);
-p.box('books', -1, -19.5, 8, 5);
-p.box('florist', 7.5, -19.5, 7, 5);
-p.box('toys', 16.5, -19.5, 8, 5);
-p.box('postoffice', -19.5, -11, 5, 8, 1);
-p.box('grocer', -19.5, -1, 5, 8, 1);
-p.box('cinema', -19.5, 9, 5, 8, 1);
+shop('cafe', -11, -19.5, 10, 5);
+shop('books', -1, -19.5, 8, 5);
+shop('florist', 7.5, -19.5, 7, 5);
+shop('toys', 16.5, -19.5, 8, 5);
+shop('postoffice', -19.5, -11, 5, 8, 1);
+shop('grocer', -19.5, -1, 5, 8, 1);
+shop('cinema', -19.5, 9, 5, 8, 1);
 p.slot('order', -13.4, -16.3, NORTH);
 p.slot('order', -11.9, -16.3, NORTH);
 for (const x of [-2.9, 0.9, 14.6, 18.4]) p.slot('window', x, -16.3, NORTH);
 for (const z of [6.8, 11.2]) p.slot('window', -16.3, z, WEST);
 
-// Hedges across the alleys: anybody in there would be hidden from the camera altogether.
+// Hedges across the alleys: anybody in there would be cornered.
 for (const [x, w] of [[-16.5, 1], [-5.5, 1], [3.5, 1], [21.25, 1.5]]) p.box('hedge', x, -17.4, w, 0.8);
 p.box('hedge', -17.4, -16, 0.8, 2);
 
@@ -75,6 +83,7 @@ p.bench(14.5, 7.8, 0);
 p.bench(20.9, 15, 3); // Right up against the hedge.
 for (const [x, z] of [[6.8, 8.2], [8.2, 19.6], [19.4, 20], [19.8, 8.6], [-16, 19.5], [-6.3, 20.2], [-15.6, 14.8]]) {
   p.round('tree', x, z, 0.4);
+  p.block(x, z, 1.3, 1.3, 1.5, 3.3);
 }
 
 // --- Street furniture. Planters stand flush with the walls: a gap narrower than a person is a trap. ---

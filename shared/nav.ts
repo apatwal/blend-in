@@ -1,6 +1,8 @@
 import type { Point, World } from './world';
 
 const CELL = 0.5;
+/** Routes keep a little more distance from things than a body strictly needs. */
+const ROOM = 0.42;
 
 const heapKeys: number[] = [];
 const heapVals: number[] = [];
@@ -53,7 +55,7 @@ export class Nav {
     this.open = new Uint8Array(n * n);
     this.gCost = new Float32Array(n * n);
     this.parent = new Int32Array(n * n);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) this.open[j * n + i] = world.isFree(this.toWorld(i), this.toWorld(j), 0.42) ? 1 : 0;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) this.open[j * n + i] = world.isFree(this.toWorld(i), this.toWorld(j), ROOM) ? 1 : 0;
 
     // Keep only the area connected to the start, so nobody is ever sent somewhere unreachable.
     const seen = new Uint8Array(n * n);
@@ -124,44 +126,12 @@ export class Nav {
     return !(di && dj) || (this.open[j * this.n + a] === 1 && this.open[b * this.n + i] === 1);
   }
 
-  private lineClear(i: number, j: number, di: number, dj: number, n: number): boolean {
-    for (; n > 0; n--) {
-      if (!this.canStep(i, j, di, dj)) return false;
-      i += di;
-      j += dj;
-    }
-    return true;
+  private straight(from: number, to: number): boolean {
+    const { n } = this;
+    return this.world.clearLine(this.toWorld(from % n), this.toWorld(Math.floor(from / n)), this.toWorld(to % n), this.toWorld(Math.floor(to / n)), ROOM);
   }
 
-  /** Joins two cells with at most two straight 45°-aligned legs, or null if blocked. */
-  private twoLegs(from: number, to: number): number[] | null {
-    const i = from % this.n;
-    const j = Math.floor(from / this.n);
-    const dx = (to % this.n) - i;
-    const dz = Math.floor(to / this.n) - j;
-    const sx = Math.sign(dx);
-    const sz = Math.sign(dz);
-    const diag = Math.min(Math.abs(dx), Math.abs(dz));
-    const flat = Math.max(Math.abs(dx), Math.abs(dz)) - diag;
-    const fx = Math.abs(dx) > Math.abs(dz) ? sx : 0;
-    const fz = Math.abs(dz) > Math.abs(dx) ? sz : 0;
-    const tries: [number, number, number, number, number, number][] = [
-      [sx, sz, diag, fx, fz, flat],
-      [fx, fz, flat, sx, sz, diag],
-    ];
-    if (Math.random() < 0.5) tries.reverse();
-    for (const [ax, az, an, bx, bz, bn] of tries) {
-      const mi = i + ax * an;
-      const mj = j + az * an;
-      if (this.lineClear(i, j, ax, az, an) && this.lineClear(mi, mj, bx, bz, bn)) return an && bn ? [mj * this.n + mi, to] : [to];
-    }
-    return null;
-  }
-
-  /**
-   * Finds a route made of long straight legs in the eight directions a keyboard can produce.
-   * That matters: a smooth any-angle route would instantly mark its walker as an NPC.
-   */
+  /** Finds a route made of straight legs, each as long as the surroundings allow. */
   findPath(fromX: number, fromZ: number, toX: number, toZ: number): Point[] {
     const start = this.nearestOpen(fromX, fromZ);
     const goal = this.nearestOpen(toX, toZ);
@@ -200,9 +170,8 @@ export class Nav {
     const out: number[] = [];
     for (let k = 0; k < cells.length - 1; ) {
       let next = cells.length - 1;
-      let legs: number[] | null = null;
-      while (next > k + 1 && !(legs = this.twoLegs(cells[k], cells[next]))) next = k + Math.max(1, (next - k) >> 1);
-      out.push(...(legs ?? [cells[next]]));
+      while (next > k + 1 && !this.straight(cells[k], cells[next])) next = k + Math.max(1, (next - k) >> 1);
+      out.push(cells[next]);
       k = next;
     }
     return out.map((c) => ({ x: this.toWorld(c % this.n), z: this.toWorld(Math.floor(c / this.n)) }));

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Socket } from 'socket.io';
 import {
-  DEFAULT_SETTINGS, detectivesFor, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY, SWITCHES,
+  DEFAULT_SETTINGS, detectivesFor, HEADINGS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY, SWITCHES,
   type SettingLimits, type Settings,
 } from '../shared/constants';
 import { WORLDS } from '../shared/maps';
@@ -241,7 +241,7 @@ export class Room {
   // ---- Play ----
 
   input(playerId: string, seq: unknown, dir: unknown, press: unknown) {
-    if (!Number.isSafeInteger(seq) || !Number.isInteger(dir) || (dir as number) < 0 || (dir as number) > 8) return;
+    if (!Number.isSafeInteger(seq) || !Number.isInteger(dir) || (dir as number) < 0 || (dir as number) > HEADINGS) return;
     this.round?.input(playerId, seq as number, dir as number, Number.isInteger(press) && (press as number) >= 0 && (press as number) < 8 ? (press as number) : Press.None);
   }
 

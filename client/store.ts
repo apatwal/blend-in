@@ -35,6 +35,8 @@ export interface AppState {
   /** The character the detective would tag. */
   target: 'none' | 'far' | 'ready';
   muted: boolean;
+  /** The mouse belongs to the game: moving it looks around. */
+  captured: boolean;
   /** Show on-screen controls. */
   touch: boolean;
   /** Which player the end-of-round camera is showing. */
@@ -45,7 +47,7 @@ export const NO_ROLE: PrivateRole = { role: 'spectator', entity: null, objective
 
 let state: AppState = {
   link: 'connecting', resuming: false, seat: null, room: null, role: NO_ROLE, reveal: null, toasts: [], message: '',
-  timeLeft: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, stamina: { level: 1, winded: false }, camp: -1, target: 'none', muted: false, touch: false, spotlight: null,
+  timeLeft: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, stamina: { level: 1, winded: false }, camp: -1, target: 'none', muted: false, captured: false, touch: false, spotlight: null,
 };
 const listeners = new Set<() => void>();
 

@@ -6,6 +6,9 @@ export const DT = 1 / TICK_RATE;
 /** A snapshot is broadcast every N ticks (15 per second). */
 export const SNAPSHOT_EVERY = 2;
 
+/** Directions a character can walk in. Fine enough to follow a camera, coarse enough to fit in a byte. */
+export const HEADINGS = 128;
+
 export const BODY_RADIUS = 0.35;
 export const WALK_SPEED = 2.6;
 export const DETECTIVE_SPEED = 3.3;

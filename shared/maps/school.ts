@@ -2,8 +2,7 @@ import { World } from '../world';
 import { EAST, NORTH, Plan, SOUTH, WEST } from './plan';
 
 /*
- * South Brunswick High, seen with the roof off. Partition walls are waist-high so that
- * nobody disappears behind one. North and west are the far sides, so tall things go there.
+ * South Brunswick High. Every room has more than one way out, so nobody is ever cornered.
  *
  *        classroom │ science lab │ library
  *                  │             │      ┌─────────
@@ -14,39 +13,20 @@ import { EAST, NORTH, Plan, SOUTH, WEST } from './plan';
  */
 const HALF = 22;
 const WALL = 0.3;
-const p = new Plan();
+const p = new Plan(3.7);
 
-/** An east-west wall at `z`, with doorways cut out of it. */
-function wallX(z: number, from: number, to: number, doors: [number, number][] = []) {
-  let x = from;
-  for (const [a, b] of [...doors, [to, to]]) {
-    if (a > x) p.box('wall', (x + a) / 2, z, a - x, WALL);
-    x = b;
-  }
-}
-/** A north-south wall at `x`. */
-function wallZ(x: number, from: number, to: number, doors: [number, number][] = []) {
-  let z = from;
-  for (const [a, b] of [...doors, [to, to]]) {
-    if (a > z) p.box('wall', x, (z + a) / 2, WALL, a - z);
-    z = b;
-  }
-}
-
-wallX(-4, -HALF, 14, [[-17.5, -14.5], [-5.2, -2.2], [6.5, 9.5]]);
-wallZ(-9.5, -HALF, -4.15, [[-19.6, -16.6]]);
-wallZ(2, -HALF, -4.15, [[-19.6, -16.6]]);
-wallX(3, -HALF, -6, [[-16, -12.6]]);
-wallX(3, 6, HALF, [[12, 15.4]]);
-wallZ(-6, 3.15, HALF, [[10, 13.4]]);
-wallZ(6, 3.15, HALF, [[10, 13.4]]);
+p.wallX(-4, -HALF, 14, WALL, [[-17.5, -14.5], [-5.2, -2.2], [6.5, 9.5]]);
+p.wallZ(-9.5, -HALF, -4.15, WALL, [[-19.6, -16.6]]);
+p.wallZ(2, -HALF, -4.15, WALL, [[-19.6, -16.6]]);
+p.wallX(3, -HALF, -6, WALL, [[-16, -12.6]]);
+p.wallX(3, 6, HALF, WALL, [[12, 15.4]]);
+p.wallZ(-6, 3.15, HALF, WALL, [[10, 13.4]]);
+p.wallZ(6, 3.15, HALF, WALL, [[10, 13.4]]);
 
 // --- Manny's Room: bars all round. The door is there to be looked at; nobody walks through it. ---
 p.box('bars', 14, -8, WALL, 8.3);
 p.box('bars', 18, -12, 8, WALL);
 p.box('bars', 18, -4, 8, WALL, 2);
-// The side nearest the camera is the edge of the map; these bars are for show.
-p.prop('bars', 21.9, -8, 0.2, 8);
 p.box('couch', 20.9, -9.6, 1.1, 3, 3);
 p.box('teacher', 16.2, -11, 2.2, 0.9);
 p.slot('manny', 17.3, -3.05, NORTH);

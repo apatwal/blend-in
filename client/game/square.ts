@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Prop } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
 import { Kit } from './kit';
-import { lettering, Scenery } from './scenery';
+import { lettering, OUTDOORS, Scenery } from './scenery';
 
 const HALF = WORLDS.square.half;
 
@@ -36,10 +36,7 @@ const jitter = (color: string, amount: number) => {
 
 function ground(k: Kit) {
   k.origin();
-  // The square is a slab, like a model on a table.
   k.box(HALF * 2 + 1.6, 0.5, HALF * 2 + 1.6, C.stoneDark, 0, -0.52, 0);
-  k.box(HALF * 2 + 1.2, 1.6, HALF * 2 + 1.2, C.earth, 0, -2.1, 0);
-  k.box(HALF * 2 + 0.4, 1.1, HALF * 2 + 0.4, C.earthDark, 0, -3.2, 0);
   const tile = new THREE.PlaneGeometry(1.94, 1.94);
   const flat: [number, number, number] = [-Math.PI / 2, 0, 0];
   k.add(new THREE.PlaneGeometry(HALF * 2 + 1.6, HALF * 2 + 1.6), C.grout, { at: [0, -0.01, 0], rot: flat });
@@ -152,6 +149,63 @@ function building(k: Kit, glow: Kit, signs: THREE.Object3D, p: Prop, look: Look)
   signs.add(sign);
 }
 
+/** Houses across the street. Nobody ever gets there; they are something to look at. */
+const HOUSES: Look[] = [
+  { wall: '#e8b48a', trim: '#fff3d9', roof: '#8a4a3c', awning: ['#1f8a7d', '#fff3d9'], height: 5.4, style: 'gable', sign: 'Bun Intended', signBg: '#1a5f57' },
+  { wall: '#93b7c9', trim: '#fff6df', roof: '#40586e', awning: ['#e4553a', '#fff3d9'], height: 6.8, style: 'flat', sign: 'Hotel Meh', signBg: '#7a2f22' },
+  { wall: '#d8c17a', trim: '#fff7e0', roof: '#6f5a35', awning: ['#6b4168', '#fff3d9'], height: 4.6, style: 'gable', sign: 'Sew What', signBg: '#4b2f4a' },
+  { wall: '#c98aa0', trim: '#fff1e6', roof: '#6d3f58', awning: ['#345b8c', '#fbe9cf'], height: 6, style: 'hip', sign: 'Curl Up & Dye', signBg: '#28466c' },
+  { wall: '#9dbb8f', trim: '#fff7e0', roof: '#4e6b4a', awning: ['#ffb52e', '#e4553a'], height: 5.2, style: 'hip', sign: 'Knead a Hand', signBg: '#a8442c' },
+];
+
+function car(k: Kit, x: number, z: number, turn: number, color: string) {
+  k.origin(x, 0, z, turn);
+  k.box(3.4, 0.62, 1.5, color, 0, 0.32, 0).box(1.9, 0.6, 1.3, color, -0.15, 0.9, 0).box(1.96, 0.4, 1.1, C.glass, -0.15, 0.98, 0).box(1.6, 0.4, 1.36, C.glass, -0.15, 0.98, 0).box(3.5, 0.14, 1.56, C.cream, 0, 0.36, 0);
+  for (const a of [-1.05, 1.05]) for (const b of [-0.72, 0.72]) k.cyl(0.33, 0.33, 0.2, 10, '#2b2530', a, 0.23, b, [Math.PI / 2, 0, 0]);
+  for (const b of [-0.5, 0.5]) k.box(0.06, 0.18, 0.26, '#ffe2a0', 1.72, 0.62, b);
+}
+
+function surroundings(k: Kit, glow: Kit, signs: THREE.Object3D) {
+  k.origin();
+  const flat: [number, number, number] = [-Math.PI / 2, 0, 0];
+  k.add(new THREE.CircleGeometry(230, 40), '#9cbc70', { at: [0, -0.3, 0], rot: flat });
+  // A street along the south and east, with a pavement on the far side.
+  const strip = (from: number, to: number, color: string, y: number, length = 150) => {
+    const mid = (from + to) / 2;
+    k.add(new THREE.PlaneGeometry(length, to - from), color, { at: [0, y, mid], rot: flat }).add(new THREE.PlaneGeometry(to - from, length), color, { at: [mid, y, 0], rot: flat });
+  };
+  strip(22.8, 31, '#77707e', -0.16);
+  strip(31, 40, C.stone, -0.1);
+  strip(31, 31.3, C.stoneDark, -0.08);
+  for (let v = -70; v < 22; v += 3.4) {
+    k.add(new THREE.PlaneGeometry(1.7, 0.16), C.cream, { at: [v, -0.13, 26.9], rot: flat }).add(new THREE.PlaneGeometry(0.16, 1.7), C.cream, { at: [26.9, -0.13, v], rot: flat });
+  }
+  car(k, -9, 29.6, 0, '#e4684a');
+  car(k, 9.5, 24.4, Math.PI, '#3fa08f');
+  car(k, 29.6, -7, Math.PI / 2, '#f0b93a');
+  car(k, 24.4, 12, -Math.PI / 2, '#8f79c4');
+  const row = (turn: number, count: number, first: number) => {
+    let at = first;
+    for (let i = 0; i < count; i++) {
+      const w = 7.5 + ((i * 5) % 3) * 1.4;
+      const c = at + w / 2;
+      const p: Prop = turn === 2 ? { type: 'cafe', x: c, z: 37, turn, w, d: 6 } : { type: 'cafe', x: 37, z: c, turn, w: 6, d: w };
+      building(k, glow, signs, p, HOUSES[(i * 2 + turn) % HOUSES.length]);
+      at += w + 0.6;
+    }
+  };
+  row(2, 8, -40);
+  row(3, 8, -40);
+  // Behind the shops: back gardens, then hills.
+  for (let i = 0; i < 26; i++) tree(k, i % 2 ? -28 - ((i * 7) % 11) : -40 + i * 3.1, i % 2 ? -40 + i * 3 : -28 - ((i * 5) % 9), i);
+  k.origin();
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2;
+    const r = 105 + ((i * 37) % 40);
+    k.ball(24 + ((i * 13) % 16), ['#7fa860', '#8cb36b', '#74a066'][i % 3], Math.cos(a) * r, -8, Math.sin(a) * r, [1.6, 0.8 + (i % 4) * 0.12, 1.6], 2);
+  }
+}
+
 function tree(k: Kit, x: number, z: number, i: number) {
   k.origin(x, 0, z, i * 1.3);
   const s = 0.85 + (i % 3) * 0.12;
@@ -195,7 +249,6 @@ function prop(k: Kit, glow: Kit, p: Prop, i: number) {
         for (let a = 0; a < 6; a++) for (let b = 0; b < 6; b++) k.box(0.1, 0.02, 0.1, (a + b) % 2 ? C.cream : '#3d2b22', (a - 2.5) * 0.1, 0.77, (b - 2.5) * 0.1);
         for (let q = 0; q < 7; q++) k.cyl(0.035, 0.02, 0.14, 5, q % 2 ? '#fff6df' : '#2b1d18', ((q * 5) % 6 - 2.5) * 0.1, 0.79, ((q * 3) % 6 - 2.5) * 0.1);
       } else {
-        // The parasol is small and high: it must not hide who is sitting under it.
         k.cyl(0.07, 0.05, 0.12, 6, C.tomato, 0.14, 0.77, 0.1);
         k.ball(0.09, C.pink, 0, 0.86, -0.05, 1, 0);
       }
@@ -346,11 +399,12 @@ export class SquareScenery extends Scenery {
   private readonly o = new THREE.Object3D();
 
   constructor(scene: THREE.Scene) {
-    super(scene, WORLDS.square, [[-7.5, -5], [7.5, -5.5], [-7.5, 10.5], [11, 9]]);
+    super(scene, WORLDS.square, [[-7.5, -5], [7.5, -5.5], [-7.5, 10.5], [11, 9]], OUTDOORS);
     const k = new Kit();
     const glow = new Kit();
     const signs = new THREE.Group();
     ground(k);
+    surroundings(k, glow, signs);
     this.world.props.forEach((p, i) => {
       const look = BUILDINGS[p.type];
       if (look) building(k, glow, signs, p, look);
@@ -359,6 +413,7 @@ export class SquareScenery extends Scenery {
     this.bunting(k);
     this.build(k, glow);
     this.group.add(signs);
+    this.group.add(this.clouds());
 
     // Water
     const water = new THREE.MeshLambertMaterial({ color: C.water, flatShading: true, emissive: '#1d5560', emissiveIntensity: 0.35 });
@@ -411,6 +466,19 @@ export class SquareScenery extends Scenery {
     }
   }
 
+  private clouds() {
+    const k = new Kit();
+    for (let i = 0; i < 11; i++) {
+      const a = i * 2.1;
+      const r = 90 + ((i * 53) % 70);
+      k.origin(Math.cos(a) * r, 46 + ((i * 17) % 24), Math.sin(a) * r, -a);
+      for (let q = 0; q < 4; q++) k.ball(7 + ((q * 5 + i) % 4) * 1.6, '#ffffff', 0, (q % 2) * 2, (q - 1.5) * 9, [0.9, 0.5, 1.25], 1);
+    }
+    this.sky = new THREE.Mesh(k.build(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, fog: false, emissive: '#ffffff', emissiveIntensity: 0.25 }));
+    return this.sky;
+  }
+  private sky!: THREE.Mesh;
+
   private bunting(k: Kit) {
     k.origin();
     const colors = [C.tomato, C.marigold, C.teal, C.cream, C.pink];
@@ -436,6 +504,7 @@ export class SquareScenery extends Scenery {
   /** `left` is the fraction of the round remaining. */
   animate(t: number, left: number) {
     for (const h of this.hands) h.rotation.z = left * Math.PI * 2;
+    this.sky.rotation.y = t * 0.004;
     const { o } = this;
     for (let i = 0; i < this.drops.count; i++) {
       const top = i % 3 === 0;

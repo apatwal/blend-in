@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DETECTIVE_SPEED, INTERACT_RANGE, TICK_RATE, TOW_SECONDS } from '../shared/constants';
+import { DETECTIVE_SPEED, DT, HEADINGS, INTERACT_RANGE, TICK_RATE, TOW_SECONDS } from '../shared/constants';
 import { Act } from '../shared/map';
 import { MAP_IDS, WORLDS, worldOf } from '../shared/maps';
-import { DIR_ANGLE, makeBody, Stage, stepBody, visibleAct } from '../shared/sim';
+import { DIR_ANGLE, dirOf, makeBody, Stage, stepBody, visibleAct, wrap } from '../shared/sim';
 import { decodeSnapshot, encodeSnapshot } from '../shared/snapshot';
 import { Town } from '../shared/town';
 
@@ -19,16 +19,31 @@ describe.each(MAP_IDS)('map: %s', (id) => {
     }
   });
 
-  it('routes only along the eight directions a keyboard has', () => {
+  it('finds routes that arrive, and never cut through anything', () => {
     for (let i = 0; i < 100; i++) {
       const a = nav.randomPoint();
       const b = nav.randomPoint();
       const path = [a, ...nav.findPath(a.x, a.z, b.x, b.z)];
       expect(path[path.length - 1]).toEqual(b);
-      for (let k = 1; k < path.length; k++) {
-        const angle = Math.atan2(path[k].z - path[k - 1].z, path[k].x - path[k - 1].x) / (Math.PI / 4);
-        expect(Math.abs(angle - Math.round(angle))).toBeLessThan(1e-6);
-      }
+      for (let k = 1; k < path.length; k++) expect(world.clearLine(path[k - 1].x, path[k - 1].z, path[k].x, path[k].z)).toBe(true);
+    }
+  });
+
+  it('never lets a camera behind somebody end up inside a wall', () => {
+    for (let i = 0; i < 2000; i++) {
+      const at = nav.randomPoint();
+      const yaw = Math.random() * Math.PI * 2;
+      const pitch = -0.5 + Math.random() * 1.7;
+      const [dx, dy, dz] = [Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch)];
+      const r = world.clip(at.x, 1.5, at.z, dx, dy, dz, 9);
+      expect(r).toBeGreaterThanOrEqual(0);
+      expect(r).toBeLessThanOrEqual(9);
+      const [x, y, z] = [at.x + dx * r, 1.5 + dy * r, at.z + dz * r];
+      expect(y).toBeGreaterThan(0.1);
+      expect(y).toBeLessThan(world.ceiling);
+      const inside = world.blocks.find((b) => Math.abs(x - b.x) < b.w / 2 + 0.1 && Math.abs(z - b.z) < b.d / 2 + 0.1 && y > b.lo - 0.1 && y < b.hi + 0.1);
+      expect(inside, `${x},${y},${z}`).toBeUndefined();
+      if (world.ceiling < Infinity) expect(Math.max(Math.abs(x), Math.abs(z))).toBeLessThan(world.half);
     }
   });
 });
@@ -38,7 +53,7 @@ describe.each(MAP_IDS)('characters: %s', (id) => {
   const { slots: SLOTS } = world;
 
   it('interact, finish and return to their feet', () => {
-    const s = SLOTS.find((x) => x.kind === (id === 'square' ? 'coin' : 'locker'))!;
+    const s = SLOTS.find((x) => x.kind === { square: 'coin', school: 'locker', museum: 'donate' }[id])!;
     const town = new Town(world, 1);
     town.brains[0] = null;
     town.bodies[0] = makeBody(s.x, s.z, 0);
@@ -71,7 +86,7 @@ describe.each(MAP_IDS)('characters: %s', (id) => {
       b.sprint = 99;
       let dir = 1;
       for (let i = 0; i < 150; i++) {
-        if (i % 25 === 0) dir = 1 + Math.floor(Math.random() * 8);
+        if (i % 25 === 0) dir = 1 + Math.floor(Math.random() * HEADINGS);
         stepBody(world, b, dir);
         expect(world.isFree(b.x, b.z, 0.32), `${b.x},${b.z}`).toBe(true);
       }
@@ -79,7 +94,8 @@ describe.each(MAP_IDS)('characters: %s', (id) => {
   });
 
   it('has no nook that a person fits into but nobody could find the way out of', () => {
-    const step = 0.2;
+    // Fine enough to find a gap exactly as wide as a person.
+    const step = 0.1;
     const n = Math.round((world.half * 2) / step);
     const at = (i: number) => -world.half + (i + 0.5) * step;
     const seen = new Uint8Array(n * n);
@@ -105,7 +121,7 @@ describe.each(MAP_IDS)('characters: %s', (id) => {
       const p = world.nav.randomPoint();
       const b = makeBody(p.x, p.z, 0);
       for (let i = 0, dir = 1; i < 200; i++) {
-        if (i % 40 === 0) dir = 1 + Math.floor(Math.random() * 8);
+        if (i % 40 === 0) dir = 1 + Math.floor(Math.random() * HEADINGS);
         stepBody(world, b, dir);
       }
       return { x: b.x, z: b.z };
@@ -115,7 +131,7 @@ describe.each(MAP_IDS)('characters: %s', (id) => {
       let home = false;
       for (let i = 0; i < 1500 && !home; i++) {
         const wp = world.nav.findPath(b.x, b.z, world.start.x, world.start.z).find((q) => Math.hypot(q.x - b.x, q.z - b.z) > 0.25) ?? world.start;
-        stepBody(world, b, 1 + (((Math.round(Math.atan2(wp.z - b.z, wp.x - b.x) / (Math.PI / 4)) % 8) + 8) % 8));
+        stepBody(world, b, dirOf(Math.atan2(wp.z - b.z, wp.x - b.x)));
         home = Math.hypot(b.x - world.start.x, b.z - world.start.z) < 1.5;
       }
       expect(home, `stuck after starting at ${from.x},${from.z}`).toBe(true);
@@ -123,7 +139,7 @@ describe.each(MAP_IDS)('characters: %s', (id) => {
   });
 
   it('cannot walk through solid things', () => {
-    for (let dir = 1; dir <= 8; dir++) {
+    for (let dir = 1; dir <= HEADINGS; dir += HEADINGS / 16) {
       const b = makeBody(world.start.x, world.start.z, 0);
       for (let i = 0; i < 900; i++) {
         stepBody(world, b, dir);
@@ -179,14 +195,40 @@ describe.each(MAP_IDS)('the crowd: %s', (id) => {
     console.log({ walking: walking / samples, busy: busy / samples, longest });
   });
 
-  it('walks in the same eight headings as a player', () => {
-    const town = new Town(world, 50);
-    for (let t = 0; t < 30 * TICK_RATE; t++) {
+  it('walks the way somebody with keys and a camera does', () => {
+    const town = new Town(world, 60);
+    const headings = new Set<number>();
+    const possible = new Set(DIR_ANGLE);
+    const last = town.bodies.map(() => null as number | null);
+    let bends = 0;
+    let jumps = 0;
+    let steady = 0;
+    for (let t = 0; t < 60 * TICK_RATE; t++) {
       town.stepNpcs();
-      for (const b of town.bodies) {
-        if (b.moving && b.stage === Stage.Free) expect(DIR_ANGLE).toContain(b.h);
-      }
+      town.bodies.forEach((b, i) => {
+        if (!b.moving || b.stage !== Stage.Free) {
+          last[i] = null;
+          return;
+        }
+        // Only headings that a player could have sent.
+        if (!possible.has(b.h)) expect.fail(`nobody could head for ${b.h}`);
+        headings.add(b.h);
+        const turn = last[i] === null ? 0 : Math.abs(wrap(b.h - last[i]!));
+        last[i] = b.h;
+        if (!turn) steady++;
+        else if (turn < 6 * DT + 0.05) bends++;
+        else {
+          jumps++;
+          // Letting go of one key for another changes direction by eighths, whatever the camera is doing.
+          const eighths = turn / (Math.PI / 4);
+          expect(Math.abs(eighths - Math.round(eighths))).toBeLessThan(0.3);
+        }
+      });
     }
+    expect(headings.size).toBeGreaterThan(HEADINGS * 0.9);
+    expect(bends).toBeGreaterThan(500);
+    expect(jumps).toBeGreaterThan(50);
+    expect(steady).toBeGreaterThan(bends);
   });
 
   it('presses interact from a natural spread of distances', () => {
@@ -213,15 +255,25 @@ it('locks people up in a place nobody can walk into or out of', () => {
   for (const c of jail.cell) {
     expect(world.isFree(c.x, c.z), `${c.x},${c.z}`).toBe(true);
     expect(world.nav.isReachable(c.x, c.z)).toBe(false);
-    for (let dir = 1; dir <= 8; dir++) {
+    for (let dir = 1; dir <= HEADINGS; dir += HEADINGS / 16) {
       const b = makeBody(c.x, c.z, 0);
       for (let i = 0; i < 300; i++) {
         b.sprint = 1;
-        stepBody(world, b, i % 90 < 60 ? dir : 1 + ((dir + i) % 8));
+        stepBody(world, b, i % 90 < 60 ? dir : 1 + ((dir + i * 16) % HEADINGS));
       }
       expect(world.nav.isReachable(b.x, b.z), `escaped from ${c.x},${c.z} to ${b.x},${b.z}`).toBe(false);
     }
   }
+  // Their camera stays inside with them, though the bars hide nothing.
+  for (const c of jail.cell) {
+    for (let a = 0; a < 24; a++) {
+      const [dx, dz] = [Math.cos((a * Math.PI) / 12), Math.sin((a * Math.PI) / 12)];
+      const r = world.clip(c.x, 2, c.z, dx, 0, dz, 8);
+      const [x, z] = [c.x + dx * r, c.z + dz * r];
+      expect(x > 14 && x < 22 && z > -12 && z < -4, `${x},${z}`).toBe(true);
+    }
+  }
+  expect(world.sees(jail.door.x, jail.door.z, jail.cell[0].x, jail.cell[0].z)).toBe(true);
   expect(world.nav.isReachable(jail.door.x, jail.door.z)).toBe(true);
   // Even from the far corners there is time to get a prisoner there.
   let furthest = 0;

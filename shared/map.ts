@@ -63,6 +63,23 @@ export const KINDS = {
   freethrow: { label: 'Shoot a free throw', place: 'Basketball hoop', act: Act.Toss, duration: 4 },
   bleachers: { label: 'Sit on the bleachers', place: 'Bleachers', act: Act.Sit, duration: 5, seated: true },
   rally: { label: 'Dance at the pep rally', place: 'Pep rally', act: Act.Dance, duration: 5 },
+
+  // --- Museum of Odd Art ---
+  portrait: { label: 'Stare back at a portrait', place: 'Portraits', act: Act.Look, duration: 4.5 },
+  abstract: { label: 'Make sense of the abstract art', place: 'Abstract art', act: Act.Look, duration: 4.5 },
+  mural: { label: 'Take in the giant mural', place: 'Giant mural', act: Act.Look, duration: 5 },
+  statue: { label: 'Admire a statue', place: 'Statues', act: Act.Look, duration: 4 },
+  sketch: { label: 'Sketch at an easel', place: 'Easels', act: Act.Play, duration: 5, seated: true },
+  lights: { label: 'Dance on the light floor', place: 'Light floor', act: Act.Dance, duration: 5 },
+  bones: { label: 'Touch a dinosaur bone', place: 'Dinosaur', act: Act.Reach, duration: 3.5 },
+  mummy: { label: 'Peer into the sarcophagus', place: 'Sarcophagus', act: Act.Bend, duration: 4 },
+  vase: { label: 'Squint at an old vase', place: 'Old vases', act: Act.Bend, duration: 4 },
+  ticket: { label: 'Buy a ticket', place: 'Ticket desk', act: Act.Reach, duration: 3.5 },
+  gifts: { label: 'Browse the gift shop', place: 'Gift shop', act: Act.Reach, duration: 4 },
+  guestbook: { label: 'Sign the guest book', place: 'Guest book', act: Act.Bend, duration: 3.5 },
+  donate: { label: 'Drop a coin in the donation box', place: 'Donation box', act: Act.Toss, duration: 3 },
+  cake: { label: 'Choose a slice of cake', place: 'Cake counter', act: Act.Reach, duration: 3.5 },
+
   manny: { label: 'Peek into Manny’s Room', place: 'Manny’s Room', act: Act.Look, duration: 4 },
 } as const satisfies Record<string, KindInfo>;
 export type Kind = keyof typeof KINDS;
@@ -90,6 +107,8 @@ export type PropType =
   | 'pond' | 'tree' | 'tulips' | 'tap' | 'icecream' | 'postbox' | 'fruit' | 'flowers'
   | 'lamp' | 'hedge' | 'planter'
   | 'wall' | 'bars' | 'lockers' | 'desk' | 'teacher' | 'whiteboard' | 'labTable' | 'cabinet' | 'bookcase' | 'readingTable'
+  | 'lintel' | 'arch' | 'column' | 'picture' | 'mural' | 'knot' | 'statue' | 'easel' | 'lightFloor' | 'speaker' | 'dinosaur' | 'sarcophagus'
+  | 'vases' | 'ticketDesk' | 'giftShelf' | 'giftTable' | 'guestbook' | 'donationBox' | 'cakeCounter'
   | 'computer' | 'lunchTable' | 'counter' | 'vending' | 'trophyCase' | 'viking' | 'hoop' | 'bleachers' | 'boombox' | 'couch' | 'plant';
 
 export interface Prop {
@@ -101,5 +120,23 @@ export interface Prop {
   w: number;
   d: number;
 }
+
+/** Something too tall to see past. Cameras stop at it, and so do detectives. */
+export interface Block {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  /** Bottom and top, in metres. */
+  lo: number;
+  hi: number;
+  /** People can see through it, like bars. Cameras still stop. */
+  clear?: boolean;
+}
+/** How tall such things are. Walls reach the ceiling and are not listed. */
+export const TALL: Partial<Record<PropType, number>> = {
+  tower: 9, cafe: 5, books: 6, florist: 4.6, toys: 5.6, postoffice: 5.4, grocer: 4.8, cinema: 6.4,
+  lockers: 1.95, cabinet: 1.95, bookcase: 2.6, vending: 2.2, giftShelf: 2.1, speaker: 2, bars: 3,
+};
 
 export type Collider = { x: number; z: number; w: number; d: number } | { x: number; z: number; r: number };

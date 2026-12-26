@@ -4,13 +4,11 @@ export interface Dot {
   x: number;
   z: number;
   kind: 'me' | 'detective' | 'errand' | 'jail' | 'alert';
+  /** Which way the viewer is looking. */
+  facing?: number;
 }
 
-/** Up on the map is up on the screen: the same eighth-turn as the camera, flattened by its tilt. */
-const TILT = 0.6;
-const project = (x: number, z: number): [number, number] => [(x - z) * Math.SQRT1_2, (x + z) * Math.SQRT1_2 * TILT];
-
-/** A small plan of the world. It only ever shows what its owner may know. */
+/** A small plan of the world, always the same way up. It only ever shows what its owner may know. */
 export class Minimap {
   private plan: HTMLCanvasElement | null = null;
   private planOf = '';
@@ -24,7 +22,7 @@ export class Minimap {
       canvas.width = w;
       canvas.height = h;
     }
-    const scale = Math.min(w / (world.half * 2 * Math.SQRT2), h / (world.half * 2 * Math.SQRT2 * TILT)) * 0.97;
+    const scale = (Math.min(w, h) / (world.half * 2)) * 0.92;
     const key = `${world.id} ${w} ${h}`;
     if (this.planOf !== key) {
       this.planOf = key;
@@ -33,11 +31,23 @@ export class Minimap {
     const g = canvas.getContext('2d')!;
     g.clearRect(0, 0, w, h);
     g.drawImage(this.plan!, 0, 0);
-    const u = ratio * Math.max(1, canvas.clientWidth / 170);
+    const u = ratio * Math.max(1, canvas.clientWidth / 150);
+    // The way the viewer looks goes underneath: it must not wash out a detective.
+    const me = dots.find((d) => d.facing !== undefined);
+    if (me) {
+      const [x, y, a, reach] = [w / 2 + me.x * scale, h / 2 + me.z * scale, me.facing!, 26 * u];
+      const beam = g.createRadialGradient(x, y, 0, x, y, reach);
+      beam.addColorStop(0, 'rgba(255, 253, 245, .6)');
+      beam.addColorStop(1, 'rgba(255, 253, 245, 0)');
+      g.fillStyle = beam;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.arc(x, y, reach, a - 0.5, a + 0.5);
+      g.fill();
+    }
     for (const d of dots) {
-      const [px, py] = project(d.x, d.z);
-      const x = w / 2 + px * scale;
-      const y = h / 2 + py * scale;
+      const x = w / 2 + d.x * scale;
+      const y = h / 2 + d.z * scale;
       const beat = (now / 900) % 1;
       const disc = (r: number, color: string) => {
         g.beginPath();
@@ -80,7 +90,7 @@ export class Minimap {
     c.width = w;
     c.height = h;
     const g = c.getContext('2d')!;
-    g.setTransform(scale * Math.SQRT1_2, scale * Math.SQRT1_2 * TILT, -scale * Math.SQRT1_2, scale * Math.SQRT1_2 * TILT, w / 2, h / 2);
+    g.setTransform(scale, 0, 0, scale, w / 2, h / 2);
     const s = world.half;
     g.fillStyle = 'rgba(247, 236, 212, .3)';
     g.fillRect(-s, -s, s * 2, s * 2);
