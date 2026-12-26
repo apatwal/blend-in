@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DETECTIVE_SPEED, DT, HEADINGS, INTERACT_RANGE, TICK_RATE, TOW_SECONDS } from '../shared/constants';
+import { DETECTIVE_SPEED, DT, HEADINGS, INTERACT_RANGE, MAX_PLAYERS, TICK_RATE, TOW_SECONDS } from '../shared/constants';
 import { Act } from '../shared/map';
 import { MAP_IDS, WORLDS, worldOf } from '../shared/maps';
 import { DIR_ANGLE, dirOf, makeBody, Stage, stepBody, visibleAct, wrap } from '../shared/sim';
@@ -249,9 +249,11 @@ describe.each(MAP_IDS)('the crowd: %s', (id) => {
   });
 });
 
-it('locks people up in a place nobody can walk into or out of', () => {
-  const world = WORLDS.school;
-  const jail = world.jail!;
+it.each(MAP_IDS)('locks people up in a place nobody can walk into or out of: %s', (id) => {
+  const world = WORLDS[id];
+  const { jail } = world;
+  // Everybody but the detective fits, each in a spot of their own.
+  expect(jail.cell.length).toBeGreaterThanOrEqual(MAX_PLAYERS - 1);
   for (const c of jail.cell) {
     expect(world.isFree(c.x, c.z), `${c.x},${c.z}`).toBe(true);
     expect(world.nav.isReachable(c.x, c.z)).toBe(false);
@@ -268,9 +270,9 @@ it('locks people up in a place nobody can walk into or out of', () => {
   for (const c of jail.cell) {
     for (let a = 0; a < 24; a++) {
       const [dx, dz] = [Math.cos((a * Math.PI) / 12), Math.sin((a * Math.PI) / 12)];
-      const r = world.clip(c.x, 2, c.z, dx, 0, dz, 8);
-      const [x, z] = [c.x + dx * r, c.z + dz * r];
-      expect(x > 14 && x < 22 && z > -12 && z < -4, `${x},${z}`).toBe(true);
+      const r = world.clip(c.x, 2, c.z, dx, 0, dz, 20);
+      for (let d = 0; d <= r; d += 0.2) expect(world.nav.isReachable(c.x + dx * d, c.z + dz * d), `${c.x},${c.z} towards ${a}`).toBe(false);
+      expect(r).toBeLessThan(12);
     }
   }
   expect(world.sees(jail.door.x, jail.door.z, jail.cell[0].x, jail.cell[0].z)).toBe(true);

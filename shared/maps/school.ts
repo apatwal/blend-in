@@ -121,6 +121,7 @@ for (const x of [13.8, 15.8, 17.8, 19.8]) p.slot('bleachers', x, 19.5, NORTH, x,
 
 export const school = new World('school', 'South Brunswick High', HALF, p, { x: 0, z: 1 }, {
   name: 'Manny’s Room',
+  keeper: 'Manny',
   kind: 'manny',
   door: { x: 18, z: -2.9 },
   cell: [{ x: 18, z: -6.2 }, { x: 16.2, z: -7.2 }, { x: 19, z: -8 }, { x: 17.3, z: -8.8 }, { x: 15.4, z: -5.4 }, { x: 20.4, z: -5.6 }, { x: 18.6, z: -10.2 }, { x: 15.4, z: -9.2 }, { x: 16.9, z: -5.3 }, { x: 19.4, z: -6.6 }],

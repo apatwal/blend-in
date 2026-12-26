@@ -80,7 +80,10 @@ export const KINDS = {
   donate: { label: 'Drop a coin in the donation box', place: 'Donation box', act: Act.Toss, duration: 3 },
   cake: { label: 'Choose a slice of cake', place: 'Cake counter', act: Act.Reach, duration: 3.5 },
 
+  // --- Outside the jails. Doing these lets everybody out. ---
   manny: { label: 'Peek into Manny’s Room', place: 'Manny’s Room', act: Act.Look, duration: 4 },
+  bandstand: { label: 'Peek into the bandstand', place: 'Bandstand', act: Act.Look, duration: 4 },
+  exhibit: { label: 'Study the living exhibit', place: 'Display case', act: Act.Look, duration: 4 },
 } as const satisfies Record<string, KindInfo>;
 export type Kind = keyof typeof KINDS;
 export const KIND_LIST = Object.keys(KINDS) as Kind[];
@@ -105,9 +108,9 @@ export type PropType =
   | 'cafe' | 'books' | 'florist' | 'toys' | 'tower' | 'postoffice' | 'grocer' | 'cinema'
   | 'fountain' | 'bench' | 'cafeTable' | 'chessTable' | 'notice' | 'gramophone' | 'telescope'
   | 'pond' | 'tree' | 'tulips' | 'tap' | 'icecream' | 'postbox' | 'fruit' | 'flowers'
-  | 'lamp' | 'hedge' | 'planter'
-  | 'wall' | 'bars' | 'lockers' | 'desk' | 'teacher' | 'whiteboard' | 'labTable' | 'cabinet' | 'bookcase' | 'readingTable'
-  | 'lintel' | 'arch' | 'column' | 'picture' | 'mural' | 'knot' | 'statue' | 'easel' | 'lightFloor' | 'speaker' | 'dinosaur' | 'sarcophagus'
+  | 'lamp' | 'hedge' | 'planter' | 'bandstand'
+  | 'wall' | 'bars' | 'glass' | 'lockers' | 'desk' | 'teacher' | 'whiteboard' | 'labTable' | 'cabinet' | 'bookcase' | 'readingTable'
+  | 'lintel' | 'arch' | 'column' | 'picture' | 'mural' | 'knot' | 'statue' | 'easel' | 'displayCase' | 'lightFloor' | 'speaker' | 'dinosaur' | 'sarcophagus'
   | 'vases' | 'ticketDesk' | 'giftShelf' | 'giftTable' | 'guestbook' | 'donationBox' | 'cakeCounter'
   | 'computer' | 'lunchTable' | 'counter' | 'vending' | 'trophyCase' | 'viking' | 'hoop' | 'bleachers' | 'boombox' | 'couch' | 'plant';
 
@@ -130,13 +133,13 @@ export interface Block {
   /** Bottom and top, in metres. */
   lo: number;
   hi: number;
-  /** People can see through it, like bars. Cameras still stop. */
+  /** People can see through it, like bars or glass. Cameras still stop. */
   clear?: boolean;
 }
 /** How tall such things are. Walls reach the ceiling and are not listed. */
 export const TALL: Partial<Record<PropType, number>> = {
   tower: 9, cafe: 5, books: 6, florist: 4.6, toys: 5.6, postoffice: 5.4, grocer: 4.8, cinema: 6.4,
-  lockers: 1.95, cabinet: 1.95, bookcase: 2.6, vending: 2.2, giftShelf: 2.1, speaker: 2, bars: 3,
+  lockers: 1.95, cabinet: 1.95, bookcase: 2.6, vending: 2.2, giftShelf: 2.1, speaker: 2, bars: 3, glass: 3.2,
 };
 
 export type Collider = { x: number; z: number; w: number; d: number } | { x: number; z: number; r: number };

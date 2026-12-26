@@ -1,7 +1,8 @@
 /**
  * Plays the built game in real browsers with real key presses and clicks.
- * Five rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made of
- * several tabs of the same browser, one of phones played by touch, one at school, and one at the museum.
+ * Six rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made of
+ * several tabs of the same browser, one of phones played by touch, one at school, one at the museum,
+ * and one with nobody else in it.
  *
  *   npm run build && npm run test:e2e
  *   npm run test:e2e -- phones          only the named rooms
@@ -18,6 +19,7 @@ import { worldOf, type MapId } from '../shared/maps';
 import { wrap } from '../shared/sim';
 import type { EntityState } from '../shared/snapshot';
 import { createApp } from '../server/app';
+import type { Round } from '../server/round';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const shots = `${root}test-results`;
@@ -380,16 +382,21 @@ async function mixedRoom(chrome: Browser, safari: Browser) {
   const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
   await det.walk(at(first), 1.6);
   await det.shot('detective');
-  for (let i = 0; i < 14 && !(await a.has('Cover blown')); i++) {
+  for (let i = 0; i < 14 && !(await a.has('You’ve been caught')); i++) {
     await det.walk(at(first), 1.8);
     await det.accuse(first);
     await det.page.waitForTimeout(350);
   }
-  await a.sees('Cover blown');
-  await a.sees(/You’re watching/);
-  assert.equal((await a.view()).me, null);
-  assert.ok(!(await det.view()).entities.some((e) => e.id === first), 'the caught character is gone');
-  say('mixed', 'tagged with the mouse; the caught player spectates');
+  await a.sees('You’ve been caught', 1000);
+  await det.shot('square-escort');
+  await det.walk(() => worldOf('square').jail.door, 1.4);
+  await a.sees('Locked in the bandstand', 3000);
+  await det.sees('1 in the bandstand');
+  await a.page.waitForTimeout(600);
+  await a.shot('square-jailed');
+  await b.shot('square-jail-afar');
+  await Promise.all(tabs.map((t) => t.tidy('somebody in the bandstand')));
+  say('mixed', 'tagged with the mouse, then walked to the bandstand and locked in');
 
   const second = (await b.view()).me!;
   await b.page.reload();
@@ -573,7 +580,7 @@ async function phoneRoom(chrome: Browser, safari: Browser) {
   const prey = (await a.view()).me!;
   await det.walk(at(prey), 1.5);
   let marked = false;
-  for (let i = 0; i < 12 && !(await a.has('Cover blown')); i++) {
+  for (let i = 0; i < 12 && !(await a.has('You’ve been caught')); i++) {
     const seen = await det.view();
     await det.face(angle(at(seen.me!)(seen), at(prey)(seen)));
     await det.page.waitForTimeout(90);
@@ -585,14 +592,15 @@ async function phoneRoom(chrome: Browser, safari: Browser) {
     }
     if (!marked) {
       await det.sees('5 wrong guesses left').catch(() => {});
-      assert.ok(!(await a.has('Cover blown')), 'a tap alone does not tag');
+      assert.ok(!(await a.has('You’ve been caught')), 'a tap alone does not tag');
       await det.shot('phone-tag');
     }
     marked = true;
     await det.act();
     await det.page.waitForTimeout(400);
   }
-  await a.sees('Cover blown', 2000);
+  await a.sees('You’ve been caught', 2000);
+  await Promise.all(tabs.map((t) => t.tidy('somebody caught')));
   assert.ok(marked);
   say('phones', `${det.name} marked by tapping and tagged with the button`);
 
@@ -624,7 +632,7 @@ async function schoolRoom(chrome: Browser) {
   await det.sees('The case');
   await det.crowded();
   assert.equal((await a.view()).map, 'school');
-  const jail = worldOf('school').jail!;
+  const { jail } = worldOf('school');
   const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
   const prey = (await a.view()).me!;
   /** Other people are drawn slightly in the past, so the picture gets a moment to catch up. */
@@ -690,6 +698,7 @@ async function museumRoom(chrome: Browser) {
   await det.sees('The case');
   await det.crowded();
   assert.equal((await det.view()).map, 'museum');
+  const { jail } = worldOf('museum');
   const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
   const self = async (t: Tab) => { const v = await t.view(); return at(v.me!)(v); };
 
@@ -705,13 +714,24 @@ async function museumRoom(chrome: Browser) {
   assert.ok((await a.view()).pitch > before.pitch + 0.05, 'moving it down looks down');
   await a.nudge(0, -50);
   for (const yaw of [-1.9, -1.2]) {
-    await a.face(yaw);
-    const from = await self(a);
-    await a.page.keyboard.down('w');
-    await a.page.waitForTimeout(700);
-    await a.page.keyboard.up('w');
-    const way = angle(from, await self(a));
-    assert.ok(Math.abs(wrap(way - yaw)) < 0.12, `W walks where the camera looks (${way.toFixed(2)} for ${yaw})`);
+    // Brushing past somebody nudges people sideways, so only a walk with nobody in the way counts.
+    let way: number | null = null;
+    for (let i = 0; i < 12 && way === null; i++) {
+      await a.walk(() => ({ x: 0, z: 13 }), 1.5);
+      await a.face(yaw);
+      const from = await self(a);
+      let room = Infinity;
+      await a.page.keyboard.down('w');
+      for (let k = 0; k < 7; k++) {
+        await a.page.waitForTimeout(100);
+        const v = await a.view();
+        const me = at(v.me!)(v);
+        for (const e of v.entities) if (e.id !== v.me) room = Math.min(room, Math.hypot(e.x - me.x, e.z - me.z));
+      }
+      await a.page.keyboard.up('w');
+      if (room > 0.9) way = angle(from, await self(a));
+    }
+    assert.ok(way !== null && Math.abs(wrap(way - yaw)) < 0.12, `W walks where the camera looks (${way?.toFixed(2)} for ${yaw})`);
   }
   await a.shot('museum-play');
   await a.page.keyboard.press('v');
@@ -730,7 +750,8 @@ async function museumRoom(chrome: Browser) {
 
   for (const t of [a, b]) {
     const prey = (await t.view()).me!;
-    const caught = async () => (await t.has('Cover blown')) || (await t.has('The detective wins'));
+    // Right by the door, being caught and being locked up are the same moment.
+    const caught = async () => (await t.has(/You’ve been caught|Locked in the display case/)) || (await t.has('The detective wins'));
     for (let i = 0; i < 20 && !(await caught()); i++) {
       await det.walk(at(prey), 1.7);
       if (i === 0) await det.shot(`museum-hunt-${t === a ? 1 : 2}`);
@@ -738,6 +759,33 @@ async function museumRoom(chrome: Browser) {
       await det.page.waitForTimeout(350);
     }
     assert.ok(await caught(), `${det.name} caught ${t.name}`);
+    if (t === b) break;
+    await det.walk(() => jail.door, 1.4);
+    await a.sees('Locked in the display case', 3000);
+    await a.page.waitForTimeout(600);
+    await Promise.all(tabs.map((each) => each.tidy('somebody on display')));
+    await a.shot('museum-jailed');
+    await det.shot('museum-exhibit');
+    say('museum', `${a.name} was put on display`);
+
+    // Freed by whoever is left, then caught all over again.
+    await det.walk(() => ({ x: 0, z: 14 }), 1.5);
+    const spots = worldOf('museum').slots.filter((s) => s.kind === jail.kind);
+    for (let i = 0; i < 12 && (await a.has('Locked in the display case')); i++) {
+      await b.walk(() => spots[i % 2], 0.7);
+      if (!(await b.has('Let them out of the display case'))) continue;
+      await b.act();
+      await a.sees('Your errands', 5000).catch(() => {});
+    }
+    await a.sees('Your errands', 1000);
+    say('museum', `${b.name} let ${a.name} out`);
+    for (let i = 0; i < 20 && !(await caught()); i++) {
+      await det.walk(at(prey), 1.7);
+      await det.accuse(prey);
+      await det.page.waitForTimeout(350);
+    }
+    await det.walk(() => jail.door, 1.4);
+    await a.sees('Locked in the display case', 3000);
   }
   await Promise.all(tabs.map((t) => t.sees('The detective wins')));
   assert.equal((await a.view()).captured, false, 'the cursor is back for the results');
@@ -747,10 +795,57 @@ async function museumRoom(chrome: Browser) {
 }
 
 const flags = ['--use-angle=default', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
+/** Nobody else around: both roles, one after the other, on a computer; and a look at the same on a phone. */
+async function soloRoom(chrome: Browser) {
+  const [me, phone] = await Promise.all([Tab.open(chrome, 'Ada'), Tab.phone(chrome, 'Bo', 390, 760)]);
+  const [code] = await Promise.all([me.create(), phone.create()]);
+  await Promise.all([me, phone].map((t) => t.tidy('alone in the lobby')));
+  await me.shot('solo-lobby');
+  await phone.shot('solo-lobby-phone');
+  await Promise.all([me, phone].map((t) => t.click('Be undercover')));
+  await Promise.all([me, phone].map((t) => t.sees('have a look around')));
+  await phone.crowded();
+  await phone.shot('solo-briefing-phone');
+  await runErrand(me);
+  await me.shot('solo-undercover');
+  await Promise.all([me, phone].map((t) => t.tidy('alone in a round')));
+  say('solo', `${me.name} went undercover alone and finished an errand`);
+
+  await me.click('Leave');
+  await me.click('Leave this round?');
+  const again = await me.create();
+  assert.notEqual(again, code);
+  await me.page.getByRole('radio', { name: 'Museum of Odd Art' }).click();
+  await me.click('Be the detective');
+  await me.sees('3 computer players are getting into character');
+  await me.shot('solo-blindfold');
+  await me.sees('The case');
+  await me.crowded();
+  const { round } = app.rooms.get(again) as unknown as { round: Round };
+  const hiders = [...round.parts.values()].filter((p) => p.computer);
+  assert.equal(hiders.length, 3);
+  for (const h of hiders) {
+    for (let i = 0; i < 20 && h.caughtAt === null; i++) {
+      await me.walk((v) => v.entities.find((e) => e.id === h.entity)!, 1.7);
+      await me.accuse(h.entity);
+      await me.page.waitForTimeout(350);
+    }
+    assert.ok(h.caughtAt !== null, `caught ${h.playerId}`);
+    if (h !== hiders[2]) await me.walk(() => worldOf('museum').jail.door, 1.4);
+  }
+  await me.sees('The detective wins');
+  await me.page.waitForTimeout(1500);
+  await me.tidy('alone with the results');
+  await me.shot('solo-results');
+  await me.click('Be undercover');
+  await me.sees('have a look around');
+  say('solo', `${me.name} caught all three computer players, and went straight into another round`);
+}
+
 const [chrome, safari] = await Promise.all([chromium.launch({ channel: 'chrome', args: flags }), webkit.launch()]);
 let failed = false;
 try {
-  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari), school: () => schoolRoom(chrome), museum: () => museumRoom(chrome) };
+  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari), school: () => schoolRoom(chrome), museum: () => museumRoom(chrome), solo: () => soloRoom(chrome) };
   const only = process.argv.slice(2);
   const results = await Promise.allSettled(Object.entries(rooms).filter(([name]) => !only.length || only.includes(name)).map(([, run]) => run()));
   for (const r of results) {

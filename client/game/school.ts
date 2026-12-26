@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Prop } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
 import { DOOR_HEIGHT } from '../../shared/maps/plan';
+import { bars, cellDoor } from './jail';
 import { Kit } from './kit';
 import { board, INDOORS, lettering, Scenery } from './scenery';
 
@@ -140,28 +141,14 @@ function draw(k: Kit, glow: Kit, p: Prop, i: number) {
       for (const x of [-w / 2, w / 2]) k.box(0.14, DOOR_HEIGHT + 0.07, d + 0.14, C.black, x, 0, 0);
       k.box(w + 0.14, 0.14, d + 0.14, C.black, 0, DOOR_HEIGHT - 0.07, 0);
       break;
-    case 'bars': {
-      const long = Math.max(w, d);
-      const alongX = w >= d;
-      const place = (o: number): [number, number] => (alongX ? [o, 0] : [0, o]);
-      k.box(w, 0.42, d, '#3d3346').box(w + 0.06, 0.07, d + 0.06, C.gold, 0, 0.42, 0);
-      for (const y of [1.72, 2.9]) k.box(alongX ? long : 0.12, 0.1, alongX ? 0.12 : long, C.steelDark, 0, y, 0);
-      const n = Math.round(long / 0.42);
-      for (let q = 0; q <= n; q++) {
-        const [x, z] = place(-long / 2 + (long * q) / n);
-        k.cyl(0.035, 0.035, 2.46, 5, C.steelDark, x, 0.46, z);
-      }
+    case 'bars':
+      bars(k, w, d, { base: '#3d3346', trim: C.gold, metal: C.steelDark });
       if (p.turn === 2) {
-        // The door, seen from the hallway. This side is local -z.
-        k.box(2, 2.05, 0.2, C.woodDark, 0, 0, -0.06).box(1.7, 1.86, 0.26, C.red, 0, 0, -0.08);
-        glow.box(0.9, 0.42, 0.3, '#ffd98a', 0, 1.25, -0.08);
-        for (const x of [-0.27, 0, 0.27]) k.box(0.05, 0.44, 0.34, C.black, x, 1.24, -0.08);
-        k.ball(0.08, C.gold, -0.62, 0.92, -0.25);
+        cellDoor(k, glow, { frame: C.woodDark, leaf: C.red, metal: C.black, knob: C.gold });
         k.box(1.3, 0.3, 0.05, C.cream, 0, 0.42, -0.22, [0, 0, 0.05]);
         for (const x of [-2.3, 2.3]) k.box(0.16, 3.2, 0.16, C.black, x, 0, -0.05);
       }
       break;
-    }
     case 'lockers': {
       const n = Math.round(w / 0.5);
       const h = 1.95;

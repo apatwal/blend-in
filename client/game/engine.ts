@@ -858,8 +858,8 @@ export class Engine {
           progress = { value: Math.round(value * 50) / 50, label: k.label, seated: !!k.seated };
         } else if (body?.stage === Stage.Free) {
           const s = this.world.findSlot(me.x, me.z, (id) => this.occupied(id, me.id));
-          const rescue = s?.kind === this.world.jail?.kind && room.round.prisoners.some((p) => p.jailed);
-          if (s) prompt = { label: rescue ? `Let them out of ${this.world.jail!.name}` : kindInfo(s.kind).label, rescue, onList: role.objectives.some((o) => o.kind === s.kind && !o.done) };
+          const rescue = s?.kind === this.world.jail.kind && room.round.prisoners.some((p) => p.jailed);
+          if (s) prompt = { label: rescue ? `Let them out of ${this.world.jail.name}` : kindInfo(s.kind).label, rescue, onList: role.objectives.some((o) => o.kind === s.kind && !o.done) };
         }
         for (const o of live.custody ? [] : role.objectives) {
           if (o.done || (body?.stage === Stage.Acting && this.world.slots[body.slot].kind === o.kind)) continue;
@@ -908,7 +908,7 @@ export class Engine {
   private jailSigns(role: string) {
     const { jail } = this.world;
     const prisoners = getState().room?.round?.prisoners ?? [];
-    if (!jail || !prisoners.length) return;
+    if (!prisoners.length) return;
     const inside = prisoners.filter((p) => p.jailed).length;
     const { x, z } = jail.door;
     if (role === 'detective' && prisoners.length > inside) this.label('jail', `Take them to ${jail.name}`, 'deliver', x, 2.2, z, true);
@@ -922,7 +922,7 @@ export class Engine {
     if (!canvas || !room?.round || now - this.minimapAt < 50) return;
     this.minimapAt = now;
     const dots: Dot[] = [];
-    if (this.world.jail) dots.push({ ...this.world.jail.door, kind: 'jail' });
+    dots.push({ ...this.world.jail.door, kind: 'jail' });
     if (role.role === 'undercover' && !live.custody) {
       for (const o of role.objectives) {
         const s = o.done ? undefined : this.world.slots[this.marks.get(o.kind) ?? -1];

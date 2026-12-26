@@ -249,6 +249,22 @@ function draw(k: Kit, glow: Kit, p: Prop, i: number) {
     case 'statue':
       statue(k, p, i);
       break;
+    case 'glass':
+      // The panes themselves are see-through, and added later.
+      k.box(w, 0.42, d, C.white).box(w + 0.06, 0.07, d + 0.06, C.gold, 0, 0.42, 0).box(w + 0.06, 0.12, d + 0.06, C.gold, 0, 3.14, 0);
+      for (const s of [-1, 1]) k.box(0.16, 3.2, 0.16, C.gold, w > d ? (s * w) / 2 : 0, 0, w > d ? 0 : (s * d) / 2);
+      break;
+    case 'displayCase': {
+      k.add(new THREE.PlaneGeometry(w, d), '#8c2f3f', { at: [0, 0.03, 0], rot: FLAT }).add(new THREE.PlaneGeometry(w - 0.7, d - 0.7), '#a63d4e', { at: [0, 0.04, 0], rot: FLAT });
+      // Rails along the two walls of the building, and the door in the front.
+      k.box(w, 0.12, 0.12, C.gold, 0, 3.14, -d / 2 + 0.06).box(0.12, 0.12, d, C.gold, w / 2 - 0.06, 3.14, 0);
+      const { door } = WORLDS.museum.jail;
+      const [x, z] = [door.x - p.x, d / 2];
+      for (const o of [-0.95, 0.95]) k.box(0.12, 2.4, 0.4, C.gold, x + o, 0, z);
+      k.box(2.02, 0.14, 0.4, C.gold, x, 2.32, z).box(0.06, 2.32, 0.36, C.gold, x, 0, z);
+      for (const o of [-0.16, 0.16]) k.cyl(0.035, 0.035, 0.7, 6, C.black, x + o, 0.95, z + 0.24);
+      break;
+    }
     case 'easel':
       // The picture side is where the stool is.
       for (const x of [-0.3, 0.3]) k.box(0.05, 1.7, 0.05, C.wood, x, 0, 0.05, [-0.1, 0, x * -0.3]);
@@ -366,6 +382,7 @@ export class MuseumScenery extends Scenery {
     this.hang(k);
     this.build(k, glow, roof, lights);
     this.signs();
+    this.glaze();
 
     this.knot = new THREE.Mesh(new Kit().add(new THREE.TorusKnotGeometry(0.86, 0.3, 90, 9, 2, 3), C.pink).build(), new THREE.MeshPhongMaterial({ vertexColors: true, flatShading: true, shininess: 60, specular: '#ffd9ea' }));
     this.knot.position.y = 2.5;
@@ -444,6 +461,21 @@ export class MuseumScenery extends Scenery {
     const big = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: mural(), color: '#f2ede6' }));
     big.position.set(wide.x, 0.82 + h / 2, wide.z + 0.09);
     this.group.add(big);
+  }
+
+  /** The panes and the lid of the display case, and what it says on the label. */
+  private glaze() {
+    const panes = new Kit();
+    for (const p of this.world.props) if (p.type === 'glass') panes.origin(p.x, 0, p.z).box(p.w > p.d ? p.w : 0.05, 2.7, p.w > p.d ? 0.05 : p.d, '#ffffff', 0, 0.46, 0);
+    const box = this.world.props.find((p) => p.type === 'displayCase')!;
+    panes.origin(box.x, 0, box.z).box(box.w, 0.04, box.d, '#ffffff', 0, 3.2, 0);
+    const glass = new THREE.Mesh(panes.build(), new THREE.MeshPhongMaterial({ color: '#bfeaf0', transparent: true, opacity: 0.24, shininess: 120, specular: '#ffffff', depthWrite: false }));
+    const front = box.z + box.d / 2;
+    const title = board(lettering('LIVING EXHIBIT', '#1f5f57', '#fff3d9', 768, 128, 84), 3.6, 0.6);
+    title.position.set(box.x, 3.62, front + 0.05);
+    const label = board(lettering('SUSPICIOUS PERSONS\nMixed media, on loan\nPlease do not feed', C.white, C.black, 640, 300, 50), 1.5, 0.7);
+    label.position.set(box.x - 1.5, 1.25, front + 0.09);
+    this.group.add(glass, title, label);
   }
 
   /** The name of the next room, over every arch. */

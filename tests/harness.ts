@@ -7,6 +7,7 @@ import { decodeSnapshot, type Snapshot } from '../shared/snapshot';
 import { dirOf } from '../shared/sim';
 import { worldOf } from '../shared/maps';
 import { createApp } from '../server/app';
+import type { Round } from '../server/round';
 
 type Sock = Socket<ServerToClient, ClientToServer>;
 let app: ReturnType<typeof createApp>;
@@ -44,6 +45,7 @@ export class Client {
   join = async (code: string) => this.keep(await this.sock.emitWithAck('join', { name: this.name, code }));
   resume = async (seat: Seat, takeover = true) => this.keep(await this.sock.emitWithAck('resume', { ...seat, takeover }));
   start = () => this.sock.emitWithAck('start');
+  practice = (as: 'detective' | 'undercover') => this.sock.emitWithAck('practice', as);
   at(entity: number) { return this.snap!.entities.find((e) => e.id === entity); }
 
   /** Walks to a character with ordinary inputs, one per tick, and tags it. */
@@ -64,6 +66,12 @@ export class Client {
     throw new Error('never reached the target');
   }
 }
+
+/** Peeks at the server for the characters of computer players, which clients are never told. */
+export const computers = (code: string) => {
+  const { round } = app.rooms.get(code) as unknown as { round: Round };
+  return [...round.parts.values()].filter((p) => p.computer).map((p) => p.entity);
+};
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function until(test: () => unknown, what: string, ms = 8000) {

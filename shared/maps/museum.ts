@@ -1,6 +1,6 @@
 import type { Kind } from '../map';
 import { World } from '../world';
-import { EAST, NORTH, Plan, SOUTH, WEST } from './plan';
+import { EAST, NORTH, Plan, rows, SOUTH, WEST } from './plan';
 
 /*
  * The Museum of Odd Art. Nine rooms, each its own colour, joined by wide arches. The arches in
@@ -57,22 +57,29 @@ p.round('plant', -7.2, -21.2, 0.45);
 p.round('plant', 7.2, -21.2, 0.45);
 
 // --- Sculpture court ---
-p.round('statue', 17, -17, 1);
-p.ring('statue', 17, -17, 1.9, [215, 325]);
-for (const [x, z, a] of [[11.4, -20.4, 60], [20.2, -10.2, 200], [10.6, -10.4, 330]]) {
+// The display case, in the corner. Whoever is caught becomes an exhibit.
+const CASE = { x: 15.6, z: -16.2 };
+p.box('glass', (CASE.x + HALF) / 2, CASE.z, HALF - CASE.x, 0.3, 2);
+p.box('glass', CASE.x, (CASE.z - HALF) / 2, 0.3, HALF + CASE.z);
+p.prop('displayCase', (CASE.x + HALF) / 2, (CASE.z - HALF) / 2, HALF - CASE.x, HALF + CASE.z);
+p.block((CASE.x + HALF) / 2, (CASE.z - HALF) / 2, HALF - CASE.x + 0.3, HALF + CASE.z + 0.3, 3.2, 3.5);
+for (const x of [19.4, 20.8]) p.slot('exhibit', x, -15.25, NORTH);
+p.round('statue', 11.2, -20.7, 1);
+p.ring('statue', 11.2, -20.7, 1.95, [50, 130]);
+for (const [x, z, a] of [[20.2, -10.2, 200], [10.6, -10.4, 330]]) {
   p.round('statue', x, z, 0.75);
   p.ring('statue', x, z, 1.6, [a, a + 70]);
 }
-// Easels stand between the big statue and whoever is drawing it.
-for (const x of [16.1, 18.1]) {
-  p.box('easel', x, -13.9, 0.8, 0.6);
-  p.colliders.push({ x, z: -13, r: 0.28 });
-  p.slot('sketch', x + (x < 17 ? -0.75 : 0.75), -12.8, NORTH, x, -13);
+// Easels stand between the display case and whoever is drawing what is in it.
+for (const x of [15.6, 17.6]) {
+  p.box('easel', x, -13.7, 0.8, 0.6);
+  p.colliders.push({ x, z: -12.8, r: 0.28 });
+  p.slot('sketch', x + (x < 17 ? -0.75 : 0.75), -12.6, NORTH, x, -12.8);
 }
-p.box('easel', 13.9, -17, 0.6, 0.8, 3);
-p.colliders.push({ x: 13, z: -17, r: 0.28 });
-p.slot('sketch', 12.8, -16.2, EAST, 13, -17);
-for (const x of [14.6, 19.6]) picture('abstract', x, -HALF, 0, 1.6);
+p.box('easel', 13.5, -17.6, 0.6, 0.8, 3);
+p.colliders.push({ x: 12.6, z: -17.6, r: 0.28 });
+p.slot('sketch', 12.4, -16.8, EAST, 12.6, -17.6);
+picture('abstract', 14, -HALF, 0, 1.6);
 
 // --- Abstract art ---
 for (const z of [-5, 0, 5]) picture('abstract', -HALF, z, 1, 3, 2);
@@ -145,4 +152,10 @@ picture('portrait', 11.4, FACE, 0, 1.9);
 // Flush with the wall: a gap as wide as a person is a trap.
 p.bench(21.6, 17.4, 3);
 
-export const museum = new World('museum', 'Museum of Odd Art', HALF, p, { x: 0, z: 15 });
+export const museum = new World('museum', 'Museum of Odd Art', HALF, p, { x: 0, z: 15 }, {
+  name: 'the display case',
+  keeper: 'the curator',
+  kind: 'exhibit',
+  door: { x: 20.1, z: -15.1 },
+  cell: rows([19.5, 18.1, 20.9, 16.7], [-18.9, -17.2, -20.6]),
+});

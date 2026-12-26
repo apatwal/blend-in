@@ -2,6 +2,7 @@ import { POINTS } from '../../shared/constants';
 import type { EndReason, RevealPlayer } from '../../shared/protocol';
 import { actions, joinNames } from '../net';
 import { useApp } from '../store';
+import { Practice } from './Lobby';
 
 const HEADLINE: Record<EndReason, string> = {
   'all-caught': 'The detective wins',
@@ -12,6 +13,7 @@ const HEADLINE: Record<EndReason, string> = {
 };
 
 function story(reason: EndReason, detective: string, several: boolean, left: number): string {
+  if (reason === 'time' && !detective) return 'Time’s up. Next time, somebody will be looking for you.';
   switch (reason) {
     case 'all-caught': return `${detective} found every last one of them.`;
     case 'time': return left === 1 ? 'Time’s up, and one of them was never found.' : `Time’s up, and ${left} of them were never found.`;
@@ -40,7 +42,10 @@ export function RevealPanel() {
   const several = detectives.length > 1;
   const survivors = reveal.players.filter((p) => p.fate === 'survived').length;
   const ranked = [...room.players].sort((a, b) => b.score - a.score);
-  const short = room.players.filter((p) => p.connected).length < room.minPlayers;
+  const practice = room.round?.practice;
+  const here = room.players.filter((p) => p.connected).length;
+  const short = here < room.minPlayers;
+  const alone = here === 1 && short;
   const fullCircle = room.players.every((p) => p.detectiveCount > 0) && new Set(room.players.map((p) => p.detectiveCount)).size === 1;
 
   return (
@@ -60,19 +65,20 @@ export function RevealPanel() {
             </li>
           ))}
         </ol>
-        <h2>Scoreboard</h2>
-        <ol className={`scores ${ranked.length > 5 ? 'many' : ''}`}>
+        {!practice && <h2>Scoreboard</h2>}
+        {!practice && <ol className={`scores ${ranked.length > 5 ? 'many' : ''}`}>
           {ranked.map((p, i) => (
             <li key={p.id} className={i === 0 && p.score > 0 ? 'top' : ''}>
               <span>{p.name}</span>
               <b>{p.score}</b>
             </li>
           ))}
-        </ol>
+        </ol>}
         {fullCircle && <p className="note">Everyone has been a detective {ranked[0].detectiveCount === 1 ? 'once' : `${ranked[0].detectiveCount} times`}. A fine moment to crown {ranked[0].name}.</p>}
+        {isHost && alone && <Practice missing={room.minPlayers - here} />}
         {isHost ? (
           <div className="row">
-            <button className="btn big" onClick={() => void actions.start()} disabled={short}>{short ? `Need ${room.minPlayers} players` : 'Next round'}</button>
+            {!alone && <button className="btn big" onClick={() => void actions.start()} disabled={short}>{short ? `Need ${room.minPlayers} players` : 'Next round'}</button>}
             <button className="btn plain" onClick={() => actions.toLobby()}>Back to lobby</button>
           </div>
         ) : (
@@ -80,7 +86,7 @@ export function RevealPanel() {
         )}
         <details>
           <summary>How points work</summary>
-          <p>Undercover: {POINTS.objective} per errand, {POINTS.allObjectives} for the full list, {POINTS.survived} for not being caught, {POINTS.goof} for goofing off or {POINTS.goofClose} right by the detective, {POINTS.rescue} for each friend let out of Manny’s Room. Detective: {POINTS.catch} per catch, {POINTS.cleanSweep} for catching everyone, {POINTS.spareGuess} for each guess to spare.</p>
+          <p>Undercover: {POINTS.objective} per errand, {POINTS.allObjectives} for the full list, {POINTS.survived} for not being caught, {POINTS.goof} for goofing off or {POINTS.goofClose} right by the detective, {POINTS.rescue} for each friend let out of jail. Detective: {POINTS.catch} per catch, {POINTS.cleanSweep} for catching everyone, {POINTS.spareGuess} for each guess to spare.</p>
         </details>
       </div>
     </section>

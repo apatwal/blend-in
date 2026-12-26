@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Client, lobby, until } from './harness';
+import { Client, computers, lobby, until } from './harness';
 
 describe('rooms', () => {
   it('creates codes, joins case-insensitively, separates equal names and rejects bad input', async () => {
@@ -30,6 +30,38 @@ describe('rooms', () => {
     expect(host.room.settings).toEqual({ map: 'square', guesses: 10, npcCount: 100, duration: 180, giggles: 45, detectives: 3, camping: 30, calm: true, sprint: false, minimap: true });
     expect(await host.start()).toEqual({ ok: true });
   });
+
+  it('lets somebody alone in a room try either role, without points, until company arrives', async () => {
+    const [me] = await lobby(['Solo']);
+    expect(await me.start()).toMatchObject({ ok: false, error: 'You need at least 3 players.' });
+    expect(await me.practice('ghost' as never)).toMatchObject({ ok: false });
+
+    me.sock.emit('settings', { duration: 3 });
+    expect(await me.practice('undercover')).toEqual({ ok: true });
+    await until(() => me.role?.role === 'undercover' && me.role.objectives.length === 4 && me.room.phase === 'playing', 'undercover');
+    expect(me.room.round).toMatchObject({ practice: true, detectives: [], undercoverLeft: 1 });
+    expect(await me.practice('detective')).toMatchObject({ ok: false, error: 'A round is already running.' });
+    await until(() => me.reveal, 'time to run out');
+    expect(me.reveal).toMatchObject({ outcome: 'undercover', reason: 'time' });
+
+    me.sock.emit('settings', { duration: 600 });
+    expect(await me.practice('detective')).toEqual({ ok: true });
+    await until(() => me.role.role === 'detective' && me.room.phase === 'playing' && me.snap!.entities.length > 1, 'detective');
+    expect(me.room.round!.undercoverLeft).toBe(3);
+    // Where the computer players are is as secret as it would be with friends.
+    expect(JSON.stringify(me.log.filter(([n]) => n !== 'reveal'))).not.toContain('computer-');
+
+    // A friend who drops in watches, and then it takes a real round.
+    const friend = new Client('Friend');
+    await friend.join(me.seat.code);
+    await until(() => friend.role?.role === 'spectator', 'watching');
+    for (const entity of computers(me.seat.code)) expect(await me.hunt(entity)).toEqual({ ok: true });
+    await until(() => me.reveal, 'all caught');
+    expect(me.events.filter((e) => e.type === 'tag').map((e) => 'name' in e && e.name).sort()).toEqual(['Computer 1', 'Computer 2', 'Computer 3']);
+    expect(me.reveal).toMatchObject({ outcome: 'detective', reason: 'all-caught' });
+    expect(me.room.players.map((p) => [p.score, p.detectiveCount])).toEqual([[0, 0], [0, 0]]);
+    expect(await me.practice('detective')).toMatchObject({ ok: false, error: 'You’re not alone any more. Play a real round!' });
+  }, 60_000);
 
   it('caps the room and passes on the host role', async () => {
     const list = await lobby(Array.from({ length: 11 }, (_, i) => `P${i}`));

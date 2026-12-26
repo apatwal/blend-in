@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import type { Prop } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
+import { bars, cellDoor } from './jail';
 import { Kit } from './kit';
-import { lettering, OUTDOORS, Scenery } from './scenery';
+import { board, lettering, OUTDOORS, Scenery } from './scenery';
 
 const HALF = WORLDS.square.half;
 
@@ -216,6 +217,32 @@ function tree(k: Kit, x: number, z: number, i: number) {
   k.ball(0.55 * s, C.leafLight, -0.25, 3.1 * s, -0.1);
 }
 
+/** The floor, and a roof of bare ribs, so that whoever is held inside can be seen from any side. */
+function bandstand(k: Kit, half: number) {
+  for (let i = 0; i < 12; i++) k.box((half * 2) / 12 - 0.03, 0.04, half * 2, jitter(C.woodLight, 0.05), -half + ((i + 0.5) * half * 2) / 12, 0, 0);
+  for (const x of [-half, half]) {
+    for (const z of [-half, half]) k.box(0.5, 0.5, 0.5, C.stoneDark, x, 0, z).cyl(0.17, 0.13, 2.6, 8, C.cream, x, 0.5, z).ball(0.2, C.marigold, x, 3.5, z);
+  }
+  // A striped valance along the edge.
+  const n = 12;
+  for (const s of [-half, half]) {
+    k.box(half * 2 + 0.3, 0.12, 0.3, C.cream, 0, 3.24, s).box(0.3, 0.12, half * 2 + 0.3, C.cream, s, 3.24, 0);
+    for (let i = 0; i < n; i++) {
+      const o = -half + ((i + 0.5) * half * 2) / n;
+      k.box((half * 2) / n, 0.26, 0.2, i % 2 ? C.cream : C.tomato, o, 3, s).box(0.2, 0.26, (half * 2) / n, i % 2 ? C.cream : C.tomato, s, 3, o);
+    }
+  }
+  const rise = 1.7;
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const run = i % 2 ? half * Math.SQRT2 : half;
+    k.add(new THREE.BoxGeometry(Math.hypot(run, rise), 0.09, 0.12), C.teal, { at: [(Math.cos(a) * run) / 2, 3.36 + rise / 2, (Math.sin(a) * run) / 2], rot: [0, -a, -Math.atan2(rise, run)] });
+  }
+  k.cyl(0.3, 0.2, 0.4, 8, C.cream, 0, 3.36 + rise - 0.15, 0);
+  // On top, a note.
+  k.ball(0.17, C.marigold, -0.08, 5.45, 0, [1.25, 0.9, 0.8]).box(0.05, 0.7, 0.05, C.marigold, 0.08, 5.45, 0).box(0.28, 0.1, 0.05, C.marigold, 0.2, 6.05, 0);
+}
+
 function prop(k: Kit, glow: Kit, p: Prop, i: number) {
   const turn = (p.turn * Math.PI) / 2;
   k.origin(p.x, 0, p.z, turn);
@@ -366,6 +393,13 @@ function prop(k: Kit, glow: Kit, p: Prop, i: number) {
       glow.ball(0.22, '#ffe2a0', 0, 3.38, 0);
       k.cyl(0.26, 0.06, 0.18, 8, C.iron, 0, 3.54, 0);
       break;
+    case 'bars':
+      bars(k, p.w, p.d, { base: C.cream, trim: C.marigold, metal: C.teal });
+      if (p.turn === 2) cellDoor(k, glow, { frame: C.cream, leaf: C.tomato, metal: C.iron, knob: C.marigold });
+      break;
+    case 'bandstand':
+      bandstand(k, p.w / 2);
+      break;
     case 'planter':
       k.box(1.1, 0.5, 1.1, C.brick);
       k.box(1.2, 0.12, 1.2, C.cream, 0, 0.46, 0);
@@ -412,7 +446,10 @@ export class SquareScenery extends Scenery {
     });
     this.bunting(k);
     this.build(k, glow);
-    this.group.add(signs);
+    const { x, z, w } = this.world.props.find((p) => p.type === 'bandstand')!;
+    const band = board(lettering('NO ENCORES', '#1a5f57', '#fff3d9', 768, 128, 82), 3, 0.5);
+    band.position.set(x, 2.62, z + w / 2 + 0.18);
+    this.group.add(signs, band);
     this.group.add(this.clouds());
 
     // Water

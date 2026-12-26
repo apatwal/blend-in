@@ -1,6 +1,6 @@
 import { World } from '../world';
 import type { PropType } from '../map';
-import { EAST, NORTH, Plan, WEST } from './plan';
+import { EAST, NORTH, Plan, rows, WEST } from './plan';
 
 const HALF = 22;
 const p = new Plan();
@@ -66,6 +66,16 @@ p.slot('drink', 3.4, 9.9, NORTH);
 p.box('icecream', -12.5, 6, 2, 1.1);
 for (const x of [-13.1, -11.9]) p.slot('icecream', x, 7.05, NORTH);
 
+// --- The bandstand: bars all round, and no band. ---
+const BAND = { x: 14.5, z: 0.5, size: 6 };
+for (const s of [-1, 1]) {
+  p.box('bars', BAND.x, BAND.z + (s * BAND.size) / 2, BAND.size, 0.3, s > 0 ? 2 : 0);
+  p.box('bars', BAND.x + (s * BAND.size) / 2, BAND.z, 0.3, BAND.size);
+}
+p.prop('bandstand', BAND.x, BAND.z, BAND.size, BAND.size);
+p.block(BAND.x, BAND.z, BAND.size + 0.8, BAND.size + 0.8, 3, 3.5);
+for (const s of [-0.7, 0.7]) p.slot('bandstand', BAND.x + s, 4.45, NORTH);
+
 // --- Garden and chess corner ---
 for (const z of [13.2, 17.8]) {
   p.box('tulips', -2, z, 4.4, 1.4);
@@ -87,7 +97,7 @@ for (const [x, z] of [[6.8, 8.2], [8.2, 19.6], [19.4, 20], [19.8, 8.6], [-16, 19
 }
 
 // --- Street furniture. Planters stand flush with the walls: a gap narrower than a person is a trap. ---
-for (const [x, z] of [[-7.5, -5], [7.5, -5.5], [-7.5, 10.5], [5, 5], [11, -13], [-13.2, -4.4], [3.6, 16.5], [17.2, 4.6]]) {
+for (const [x, z] of [[-7.5, -5], [7.5, -5.5], [-7.5, 10.5], [5, 5], [11, -13], [-13.2, -4.4], [3.6, 16.5], [18.6, 5.6]]) {
   p.round('lamp', x, z, 0.2);
 }
 for (const [x, z] of [[2.5, -16.4], [-16.4, 3.8], [12, -16.4], [-16.4, -6]]) p.box('planter', x, z, 1.2, 1.2);
@@ -96,4 +106,10 @@ for (let v = -18; v <= 20; v += 4) {
   if (v > -18) p.box('hedge', HALF - 0.3, v, 0.8, 3.7);
 }
 
-export const square = new World('square', 'Town Square', HALF, p, { x: 0, z: 5 });
+export const square = new World('square', 'Town Square', HALF, p, { x: 0, z: 5 }, {
+  name: 'the bandstand',
+  keeper: 'the bandleader',
+  kind: 'bandstand',
+  door: { x: BAND.x, z: 4.6 },
+  cell: rows([BAND.x - 0.7, BAND.x + 0.7, BAND.x - 2.1, BAND.x + 2.1], [BAND.z, BAND.z - 1.7, BAND.z + 1.7]),
+});

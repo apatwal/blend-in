@@ -4,6 +4,7 @@ import type { MapId } from './maps';
 
 export type Phase = 'lobby' | 'countdown' | 'playing' | 'reveal';
 export type Role = 'detective' | 'undercover' | 'spectator';
+export type PracticeRole = Exclude<Role, 'spectator'>;
 
 /** What everyone in the room may know about a player. Must never hint at who controls which character. */
 export interface PublicPlayer {
@@ -14,10 +15,10 @@ export interface PublicPlayer {
   score: number;
   /** Rounds spent as detective. */
   detectiveCount: number;
-  status: 'lobby' | 'undercover' | 'detective' | 'caught' | 'towed' | 'jailed' | 'spectating';
+  status: 'lobby' | 'undercover' | 'detective' | 'towed' | 'jailed' | 'spectating';
 }
 
-/** Somebody the detective has caught, on maps with a jail. Their name is out until they get away. */
+/** Somebody the detective has caught. Their name is out until they get away. */
 export interface Prisoner {
   entity: number;
   name: string;
@@ -26,6 +27,8 @@ export interface Prisoner {
 
 export interface PublicRound {
   number: number;
+  /** Somebody trying the game out by themselves. Points do not count. */
+  practice: boolean;
   map: MapId;
   outfit: number;
   /** Detectives are always in plain sight, so their characters are no secret. */
@@ -135,9 +138,11 @@ export interface ClientToServer {
   ready: (ready: boolean) => void;
   settings: (s: Partial<Settings>) => void;
   start: (cb: (r: Result) => void) => void;
+  /** Starts a round for somebody who is alone in their room, in the role they want to try. */
+  practice: (as: PracticeRole, cb: (r: Result) => void) => void;
   toLobby: () => void;
   kick: (playerId: string) => void;
-  /** One message per simulation step: sequence number, direction 0..8, what else was pressed. */
+  /** One message per simulation step: sequence number, direction 0..HEADINGS (0 is standing still), what else was pressed. */
   input: (seq: number, dir: number, press: number) => void;
   tag: (entity: number, cb: (r: Result) => void) => void;
 }

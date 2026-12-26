@@ -34,7 +34,7 @@ describe('a round over the network', () => {
       }
     }
     expect(Object.keys(det.room.players[0]).sort()).toEqual(['connected', 'detectiveCount', 'id', 'name', 'ready', 'score', 'status']);
-    expect(Object.keys(det.room.round!).sort()).toEqual(['cleared', 'detectives', 'guessesLeft', 'map', 'number', 'outfit', 'prisoners', 'undercoverLeft']);
+    expect(Object.keys(det.room.round!).sort()).toEqual(['cleared', 'detectives', 'guessesLeft', 'map', 'number', 'outfit', 'practice', 'prisoners', 'undercoverLeft']);
   });
 
   it('plays to a detective win, then replays with a new detective and running scores', async () => {
@@ -42,11 +42,13 @@ describe('a round over the network', () => {
     expect(await under[0].sock.emitWithAck('tag', under[1].role.entity!)).toMatchObject({ ok: false });
     const target = under[0].role.entity!;
     expect(await det.hunt(target)).toEqual({ ok: true });
-    await until(() => under[0].role.role === 'spectator', 'caught player to spectate');
-    await until(() => !det.at(target), 'caught character to vanish');
-    // The spectator learns nothing about who is left.
-    expect(under[0].role.entity).toBeNull();
-    expect(withoutDetectives(under[0].room)).not.toContain('"entity"');
+    await until(() => det.room.round!.prisoners.length === 1, 'the catch to be announced');
+    expect(det.room.players.find((p) => p.id === under[0].seat.playerId)!.status).toBe('towed');
+    // Still the same character, only no longer a secret one.
+    expect(det.room.round!.prisoners[0]).toMatchObject({ entity: target, jailed: false });
+    expect(under[0].role.entity).toBe(target);
+    // Prisoners learn nothing about who is left.
+    expect(withoutDetectives({ ...under[0].room, round: { ...under[0].room.round!, prisoners: [] } })).not.toContain('"entity"');
     expect(await det.hunt(under[1].role.entity!)).toEqual({ ok: true });
     await until(() => list.every((c) => c.reveal), 'reveal');
     expect(det.reveal!.outcome).toBe('detective');

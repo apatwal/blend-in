@@ -9,6 +9,9 @@ export const NORTH = -Math.PI / 2;
 export const DOOR_HEIGHT = 2.6;
 export const ARCH_SPRING = 1.3;
 
+/** Every combination of these, going through the first list fastest. */
+export const rows = (xs: number[], zs: number[]) => zs.flatMap((z) => xs.map((x) => ({ x, z })));
+
 /** Collects a map's furniture, walls and activity spots while its layout is being written down. */
 export class Plan {
   readonly props: Prop[] = [];
@@ -27,7 +30,7 @@ export class Plan {
     this.prop(type, x, z, w, d, turn);
     this.colliders.push({ x, z, w, d });
     const hi = type === 'wall' ? this.ceiling : TALL[type];
-    if (hi) this.blocks.push({ x, z, w, d, lo: 0, hi, clear: type === 'bars' });
+    if (hi) this.blocks.push({ x, z, w, d, lo: 0, hi, clear: type === 'bars' || type === 'glass' });
   }
   /** Something overhead or invisible that the view still stops at. */
   block(x: number, z: number, w: number, d: number, lo: number, hi: number) {

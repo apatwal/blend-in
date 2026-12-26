@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
+import { COMPUTER_HIDERS, detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
 import { MAP_IDS, WORLDS } from '../../shared/maps';
+import type { PracticeRole } from '../../shared/protocol';
 import { sound } from '../game/sound';
 import { actions, inviteLink } from '../net';
 import { toast, useApp } from '../store';
@@ -8,7 +9,7 @@ import { toast, useApp } from '../store';
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`;
 
 type Row =
-  | { key: NumberSetting; label: string; show: (v: number) => string; jailOnly?: boolean }
+  | { key: NumberSetting; label: string; show: (v: number) => string }
   | { key: SwitchSetting; label: string; needs?: NumberSetting };
 const seconds = (off: string) => (v: number) => (v ? `${v}s` : off);
 const ROWS: Row[] = [
@@ -20,14 +21,13 @@ const ROWS: Row[] = [
   { key: 'calm', label: 'Errands calm giggles', needs: 'giggles' },
   { key: 'sprint', label: 'Sprinting' },
   { key: 'minimap', label: 'Minimap' },
-  { key: 'camping', label: 'Jail camping limit', show: seconds('None'), jailOnly: true },
+  { key: 'camping', label: 'Jail camping limit', show: seconds('None') },
 ];
 
 function SettingsList({ host }: { host: boolean }) {
   const settings = useApp((s) => s.room!.settings);
   const limits = useApp((s) => s.room!.limits);
   const here = useApp((s) => s.room!.players.filter((p) => p.connected).length);
-  const jail = WORLDS[settings.map].jail;
   const change = (patch: Partial<Settings>) => { sound.click(); actions.settings(patch); };
   const really = detectivesFor(settings.detectives, here);
   return (
@@ -40,7 +40,6 @@ function SettingsList({ host }: { host: boolean }) {
       <dl className="settings">
         {ROWS.map((row) => {
           if ('show' in row) {
-            if (row.jailOnly && !jail) return null;
             const { min, max, step } = limits[row.key];
             const v = settings[row.key];
             return (
@@ -98,6 +97,26 @@ async function invite(code: string, touch: boolean) {
   await copy(url, 'Invite link copied');
 }
 
+/** For whoever is alone in their room: a round without waiting for anybody. */
+export function Practice({ missing }: { missing: number }) {
+  const [starting, setStarting] = useState(false);
+  const go = async (as: PracticeRole) => {
+    setStarting(true);
+    await actions.practice(as);
+    setStarting(false);
+  };
+  return (
+    <div className="practice">
+      <h2>Try it on your own</h2>
+      <p className="note">The detective gets {COMPUTER_HIDERS} computer players to find. Undercover, nobody hunts you. Points don’t count. A real round needs {missing} more player{missing > 1 ? 's' : ''}.</p>
+      <div className="row">
+        <button className="btn" disabled={starting} onClick={() => void go('undercover')}>Be undercover</button>
+        <button className="btn" disabled={starting} onClick={() => void go('detective')}>Be the detective</button>
+      </div>
+    </div>
+  );
+}
+
 export function Lobby() {
   const room = useApp((s) => s.room!);
   const me = useApp((s) => s.seat?.playerId);
@@ -109,7 +128,7 @@ export function Lobby() {
   const missing = Math.max(0, room.minPlayers - here.length);
   const waiting = here.filter((p) => !p.ready && p.id !== room.hostId);
   const { settings } = room;
-  const jail = WORLDS[settings.map].jail;
+  const { jail } = WORLDS[settings.map];
   const played = room.players.some((p) => p.score > 0);
   const start = async () => {
     setStarting(true);
@@ -141,7 +160,7 @@ export function Lobby() {
 
         <SettingsList host={host} />
 
-        {host ? (
+        {host && here.length === 1 && missing ? <Practice missing={missing} /> : host ? (
           <button className="btn big" onClick={() => void start()} disabled={starting || missing > 0 || waiting.length > 0}>
             {missing ? `Waiting for ${missing} more player${missing > 1 ? 's' : ''}` : waiting.length ? `Waiting for ${waiting.length} to ready up` : 'Start the round'}
           </button>
@@ -156,7 +175,7 @@ export function Lobby() {
         <div>
           <h2>If you’re undercover</h2>
           <p>You look exactly like every NPC. Run your four errands, dawdle, look bored. Last until the clock runs out.</p>
-          {jail && <p>Get caught and it’s off to {jail.name}. A friend at the door can let everybody out.</p>}
+          <p>Get caught and it’s off to {jail.name}. A friend at the door can let everybody out.</p>
           <p>Goof off for points, then run and vanish. {settings.giggles > 0 && <> Hold it in too long and it comes out by itself.{settings.calm && ' Errands calm you down.'}</>}</p>
           {touch
             ? <p className="keys">Drag on the left to walk and on the right to look around. The big button does the errand.</p>
@@ -165,7 +184,7 @@ export function Lobby() {
         <div>
           <h2>If you’re the detective</h2>
           <p>Somebody out there is walking a little too purposefully. Get close and tag them, but not through a wall. Tag an innocent NPC and you lose a guess.</p>
-          {jail && <p>Walk your catch to {jail.name} within {TOW_SECONDS} seconds or they slip away. Hold everybody at once to win.{settings.camping > 0 && ` Hang around the door for ${settings.camping} seconds and Manny lets them all out.`}</p>}
+          <p>Walk your catch to {jail.name} within {TOW_SECONDS} seconds or they slip away. Hold everybody at once to win.{settings.camping > 0 && ` Hang around the door for ${settings.camping} seconds and ${jail.keeper} lets them all out.`}</p>
           <p>NPCs never goof off. When you hear a boing, follow the marker.</p>
           {touch
             ? <p className="keys">Drag on the left to walk and on the right to look around. Tap somebody to mark them, then press Tag.</p>

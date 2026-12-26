@@ -1,13 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Socket } from 'socket.io';
 import {
-  DEFAULT_SETTINGS, detectivesFor, HEADINGS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY, SWITCHES,
+  COMPUTER_HIDERS, DEFAULT_SETTINGS, detectivesFor, HEADINGS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY, SWITCHES,
   type SettingLimits, type Settings,
 } from '../shared/constants';
 import { WORLDS } from '../shared/maps';
 import { Press } from '../shared/protocol';
 import type {
-  ClientToServer, GameEvent, Phase, PrivateRole, PublicPlayer, Result, Reveal, RoomState, Seat, ServerToClient,
+  ClientToServer, GameEvent, Phase, PracticeRole, PrivateRole, PublicPlayer, Result, Reveal, RoomState, Seat, ServerToClient,
 } from '../shared/protocol';
 import { Round } from './round';
 
@@ -149,7 +149,7 @@ export class Room {
   private dropFromRound(player: Player) {
     const round = this.round;
     const part = round?.parts.get(player.id);
-    if (!round || !part || part.left || (part.caughtAt !== null && !part.custody) || round.phase === 'reveal') return;
+    if (!round || !part || part.left || round.phase === 'reveal') return;
     const prisoner = part.custody !== null;
     round.abandon(player.id);
     this.event({ type: 'notice', text: part.detective ? `${player.name}, a detective, left the round.` : prisoner ? `${player.name} left.` : `${player.name} left. Their character is now a genuine NPC.` });
@@ -202,7 +202,24 @@ export class Room {
     const detectives = queue.slice(0, detectivesFor(this.settings.detectives, here.length)).map((q) => q.p);
     for (const d of detectives) d.detectiveCount++;
 
-    const round = new Round(++this.roundNumber, this.settings, detectives.map((p) => p.id), here.filter((p) => !detectives.includes(p)).map((p) => p.id), this.options.countdown);
+    this.begin(new Round(++this.roundNumber, this.settings, detectives.map((p) => p.id), here.filter((p) => !detectives.includes(p)).map((p) => p.id), this.options.countdown));
+    return { ok: true };
+  }
+
+  /** A round for one. Detectives get computer players to look for; undercover, nobody is looking. */
+  practice(playerId: string, as: PracticeRole): Result {
+    if (playerId !== this.hostId) return { ok: false, error: 'Only the host can start.' };
+    if (this.phase !== 'lobby' && this.phase !== 'reveal') return { ok: false, error: 'A round is already running.' };
+    if (this.players.filter((p) => p.socket).length > 1) return { ok: false, error: 'You’re not alone any more. Play a real round!' };
+    const computers = as === 'detective' ? Array.from({ length: COMPUTER_HIDERS }, (_, i) => `computer-${i + 1}`) : [];
+    computers.forEach((id, i) => this.names.set(id, `Computer ${i + 1}`));
+    const round = new Round(++this.roundNumber, this.settings, as === 'detective' ? [playerId] : [], as === 'detective' ? computers : [playerId], this.options.countdown, true);
+    for (const id of computers) round.computerise(id);
+    this.begin(round);
+    return { ok: true };
+  }
+
+  private begin(round: Round) {
     round.onObjective = (id, index) => this.players.find((p) => p.id === id)?.socket?.emit('objective', index);
     round.onGoof = (id, x, z, points) => {
       this.event({ type: 'goof', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
@@ -224,7 +241,6 @@ export class Room {
       this.sendRole(p);
     }
     this.broadcast();
-    return { ok: true };
   }
 
   toLobby(playerId: string) {
@@ -251,7 +267,7 @@ export class Room {
     if ('error' in r) return { ok: false, error: r.error };
     if (r.caught) {
       const victim = this.players.find((p) => p.id === r.caught!.playerId);
-      this.event({ type: 'tag', entity, hit: true, by: playerId, name: victim?.name ?? 'someone' });
+      this.event({ type: 'tag', entity, hit: true, by: playerId, name: this.nameOf(r.caught.playerId) });
       if (victim) this.sendRole(victim);
     } else {
       this.event({ type: 'tag', entity, hit: false, by: playerId });
@@ -268,7 +284,7 @@ export class Room {
     this.lastReveal = round.reveal(this.nameOf);
     for (const r of this.lastReveal.players) {
       const p = this.players.find((x) => x.id === r.id);
-      if (p) p.score += r.points;
+      if (p && !round.practice) p.score += r.points;
     }
     for (const p of this.players) p.socket?.emit('reveal', this.lastReveal);
   }
@@ -314,10 +330,8 @@ export class Room {
   private sendRole(player: Player) {
     const part = this.round?.parts.get(player.id);
     let role: PrivateRole = { role: 'spectator', entity: null, objectives: [] };
-    if (part && !part.left && (part.caughtAt === null || part.custody)) {
+    if (part && !part.left) {
       role = { role: part.detective ? 'detective' : 'undercover', entity: part.entity, objectives: part.objectives };
-    } else if (part?.caughtAt != null) {
-      role.objectives = part.objectives;
     }
     player.socket?.emit('role', role);
   }
@@ -328,7 +342,7 @@ export class Room {
     if (!part || part.left) return 'spectating';
     if (part.detective) return 'detective';
     if (part.custody) return part.custody === 'tow' ? 'towed' : 'jailed';
-    return part.caughtAt === null ? 'undercover' : 'caught';
+    return 'undercover';
   }
 
   private broadcast() {

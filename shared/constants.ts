@@ -37,6 +37,10 @@ export const COUNTDOWN_SECONDS = 8;
 export const OBJECTIVES_PER_PLAYER = 4;
 
 export const MIN_PLAYERS = 3;
+/** Computer players hiding in the crowd when somebody practises as the detective. */
+export const COMPUTER_HIDERS = 3;
+/** Seconds, on average, before a computer player who could goof off does. */
+export const COMPUTER_GOOF_EVERY = 20;
 export const MAX_PLAYERS = 11;
 export const NAME_MAX = 14;
 export const CODE_LENGTH = 6;

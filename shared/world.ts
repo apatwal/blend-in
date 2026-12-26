@@ -10,7 +10,10 @@ export interface Point {
 
 /** A place caught players are locked up in, and can be let out of. */
 export interface Jail {
+  /** As it reads in the middle of a sentence. */
   name: string;
+  /** Who opens the door when detectives hang around it. */
+  keeper: string;
   /** Doing this at the door lets everybody out. NPCs do it too, to no effect. */
   kind: Kind;
   /** Where the detective hands people over, and where they come out. */
@@ -65,7 +68,7 @@ export class World {
     plan: Plan,
     /** Where the detective starts. */
     readonly start: Point,
-    readonly jail: Jail | null = null,
+    readonly jail: Jail,
   ) {
     this.props = plan.props;
     this.blocks = plan.blocks;
@@ -73,7 +76,7 @@ export class World {
     this.colliders = plan.colliders;
     this.slots = plan.slots;
     this.kinds = [...new Set(plan.slots.map((s) => s.kind))];
-    this.errands = this.kinds.filter((k) => k !== jail?.kind);
+    this.errands = this.kinds.filter((k) => k !== jail.kind);
     this.nav = new Nav(this);
   }
 

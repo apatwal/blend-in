@@ -1,15 +1,18 @@
 import { useEffect, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import { kindInfo } from '../../shared/map';
+import { WORLDS } from '../../shared/maps';
 import { controls } from '../game/controls';
 import { joinNames } from '../net';
 import { useApp } from '../store';
 import { clock } from './Lobby';
 
+const useJail = () => WORLDS[useApp((s) => s.room!.round!.map)].jail;
+
 function Roster() {
   const players = useApp((s) => s.room!.players);
   const me = useApp((s) => s.seat?.playerId);
-  const order = { detective: 0, undercover: 1, towed: 2, jailed: 2, lobby: 3, caught: 4, spectating: 5 };
-  const tag = { detective: 'Detective', undercover: 'Undercover', caught: 'Caught', towed: 'Caught', jailed: 'Locked up', spectating: 'Watching', lobby: '' };
+  const order = { detective: 0, undercover: 1, towed: 2, jailed: 2, lobby: 3, spectating: 4 };
+  const tag = { detective: 'Detective', undercover: 'Undercover', towed: 'Caught', jailed: 'Locked up', spectating: 'Watching', lobby: '' };
   return (
     <ul className="roster">
       {[...players].sort((a, b) => order[a.status] - order[b.status]).map((p) => (
@@ -55,12 +58,13 @@ function Errands() {
 function Caught() {
   const { state, slip } = useApp((s) => s.custody);
   const alone = useApp((s) => s.room!.round!.undercoverLeft);
+  const jail = useJail();
   return (
     <div className="card">
-      <h2>{state === 1 ? 'You’ve been caught' : 'Locked in Manny’s Room'}</h2>
+      <h2>{state === 1 ? 'You’ve been caught' : `Locked in ${jail.name}`}</h2>
       <div className="fate">
         {state === 1
-          ? `If you’re not in Manny’s Room within ${slip}s, you’re free.`
+          ? `If you’re not in ${jail.name} within ${slip}s, you’re free.`
           : `${alone === 1 ? 'One friend is' : `${alone} friends are`} still out there. Any of them can let you out at the door.`}
       </div>
     </div>
@@ -85,15 +89,16 @@ function Case() {
   const round = useApp((s) => s.room!.round!);
   const slip = useApp((s) => s.custody.slip);
   const camp = useApp((s) => s.camp);
+  const jail = useJail();
   const inside = round.prisoners.filter((p) => p.jailed).length;
   const total = useApp((s) => s.room!.settings.guesses);
   return (
     <div className="card">
       <h2>The case</h2>
       <p className="count"><b>{round.undercoverLeft}</b> still hiding</p>
-      {inside > 0 && <p className="held">{inside} in Manny’s Room</p>}
+      {inside > 0 && <p className="held">{inside} in {jail.name}</p>}
       {slip > 0 && <p className="held soon">Slipping away in {slip}s</p>}
-      {camp >= 0 && camp <= 20 && <p className="held soon">Move along, or Manny lets everyone out in {camp}s</p>}
+      {camp >= 0 && camp <= 20 && <p className="held soon">Move along, or {jail.keeper} lets everyone out in {camp}s</p>}
       <div className="pips" role="img" aria-label={`${round.guessesLeft} of ${total} wrong guesses left`}>
         {Array.from({ length: total }, (_, i) => <i key={i} className={i < round.guessesLeft ? '' : 'spent'} />)}
       </div>
@@ -195,7 +200,6 @@ export function Hud() {
   const phase = useApp((s) => s.room!.phase);
   const role = useApp((s) => s.role.role);
   const custody = useApp((s) => s.custody.state);
-  const status = useApp((s) => s.room!.players.find((p) => p.id === s.seat?.playerId)?.status);
   const time = useApp((s) => s.timeLeft);
   const round = useApp((s) => s.room!.round!);
   const settings = useApp((s) => s.room!.settings);
@@ -213,7 +217,7 @@ export function Hud() {
       <div className="blindfold">
         <p>{several ? 'You’re a detective' : 'You’re the detective'}</p>
         <b key={time}>{time}</b>
-        <p>No peeking. {round.undercoverLeft === 1 ? 'One of your friends is' : `${round.undercoverLeft} of your friends are`} getting into character.</p>
+        <p>No peeking. {round.practice ? `${round.undercoverLeft} computer players are` : round.undercoverLeft === 1 ? 'One of your friends is' : `${round.undercoverLeft} of your friends are`} getting into character.</p>
         {partners.length > 0 && <p>You’re working with {joinNames(partners)}.</p>}
       </div>
     );
@@ -222,7 +226,7 @@ export function Hud() {
     <div className={`hud ${touch ? 'touch' : ''}`}>
       {aiming && <i className="crosshair" aria-hidden />}
       <div className={`timer ${phase === 'playing' && time <= 15 ? 'late' : ''}`} role="timer">
-        <small>{phase === 'countdown' ? (several ? 'Detectives arrive in' : 'Detective arrives in') : `Round ${round.number}`}</small>
+        <small>{phase === 'countdown' ? (!names.length ? 'Round starts in' : several ? 'Detectives arrive in' : 'Detective arrives in') : `Round ${round.number}`}</small>
         <b>{phase === 'countdown' ? time : clock(time)}</b>
       </div>
       <div className="left">
@@ -233,10 +237,9 @@ export function Hud() {
       {phase === 'countdown' && role === 'undercover' && (
         <div className="briefing">
           <h2>You’re undercover</h2>
-          <p>That’s you, right in front. Act natural. {joinNames(names) || 'The detective'} can’t see you yet.</p>
+          <p>That’s you, right in front. {round.practice ? 'Nobody is after you, so have a look around.' : `Act natural. ${joinNames(names) || 'The detective'} can’t see you yet.`}</p>
         </div>
       )}
-      {status === 'caught' && <div className="briefing caught"><h2>Cover blown</h2><p>Enjoy the show. No hints to the others!</p></div>}
       <div className="action"><Action /></div>
       {settings.minimap && <Minimap />}
       {settings.sprint && !touch && role !== 'spectator' && custody !== 1 && <Stamina />}

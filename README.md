@@ -14,7 +14,7 @@ npm run build
 npm start
 ```
 
-Open <http://localhost:3001>, create a room, and open the invite link in two more windows. A round needs 3 players. To try it with 2, start with `MIN_PLAYERS=2 npm start`.
+Open <http://localhost:3001> and create a room. To look around by yourself, pick **Be undercover** or **Be the detective** under *Try it on your own*. A real round needs 3 players: open the invite link in two more windows. To allow 2, start with `MIN_PLAYERS=2 npm start`.
 
 Every tab is a separate player. Put the windows side by side instead of stacking tabs, because browsers pause tabs you can't see and that player will stand still.
 
@@ -83,7 +83,7 @@ Use this if you want the page on a static host such as Cloudflare Pages, Netlify
 |---|---|---|
 | `PORT` | `3001` | Port the server listens on. Most hosts set this for you. |
 | `CLIENT_ORIGIN` | none | Where the page lives, if not on this server. |
-| `MIN_PLAYERS` | `3` | Players needed to start. At least 2. |
+| `MIN_PLAYERS` | `3` | Players needed for a real round. At least 2. |
 
 Rooms live in memory. Restarting the server ends every game in progress. Run a single instance, because rooms are not shared between copies.
 
@@ -111,8 +111,15 @@ Phones work upright or sideways. Sideways shows more of what is around you.
 
 - The detective starts blindfolded for 8 seconds while everyone gets into character.
 - To tag somebody the detective has to be close, with no wall in between. A wrong guess costs one attempt, and that NPC is marked as cleared.
-- **The detective wins** by catching everybody. **Undercover wins** when time runs out or the detective has no guesses left.
+- Whoever gets caught is led to the map's jail, and friends can let them out again.
+- **The detective wins** by holding everybody at the same time. **Undercover wins** if anyone is still free when time runs out, or when the detective has no guesses left.
 - The next detective is whoever has done it least.
+
+**Jail.** Every map has one.
+
+- The detective has to walk you there. You trail along behind, and slip away if it takes longer than 25 seconds.
+- A friend who is still free can let everybody out by pressing `E` at the door. NPCs peek in at that door too, so standing there proves nothing.
+- If detectives hang around the door for more than 30 seconds in total while somebody is inside, everyone is let out. Staying away winds the clock back down.
 
 **Goofing off.** Undercover players can jump about and pull a face for points, more if the detective is close. The detective hears it and gets a marker where it happened. The joker then has a couple of seconds of sprinting to get away and look ordinary again. NPCs never do this. Anyone who holds it in for about 45 seconds gets the giggles and does it anyway, for no points. Finishing an errand knocks the giggles bar down by half.
 
@@ -124,14 +131,15 @@ Phones work upright or sideways. Sideways shows more of what is around you.
 
 The host picks the map in the lobby.
 
-- **Town Square.** Get caught and you're out for the round.
-- **Museum of Odd Art.** Nine rooms joined by arches, with the detective dressed as a guard. Get caught and you're out for the round.
-- **South Brunswick High.** Get caught and you're off to **Manny's Room**.
-  - The detective has to walk you there. You trail along behind, and slip away if it takes longer than 25 seconds.
-  - A friend who is still free can let everybody out by pressing `E` at the door. NPCs peek in at that door too, so standing there proves nothing.
-  - If detectives hang around the door for more than 30 seconds in total while somebody is inside, Manny lets everyone out. Staying away winds the clock back down.
-  - The detective wins by holding everybody at the same time. Undercover wins if anyone is still free when time runs out.
-  - It is an unofficial tribute, not connected with the school.
+| Map | | Jail |
+|---|---|---|
+| **Town Square** | Shops, a fountain and a park | The bandstand, which has bars |
+| **South Brunswick High** | An unofficial tribute, not connected with the school | Manny's Room |
+| **Museum of Odd Art** | Nine rooms joined by arches, with the detective dressed as a guard | A glass display case. You're an exhibit now |
+
+### On your own
+
+When nobody else is in your room, you can start a round by yourself. As the detective you get three computer players to find: they walk like NPCs but goof off now and then, like people do. Undercover, nobody is after you, so it's a chance to learn the map. Points don't count.
 
 ### Settings
 
@@ -147,11 +155,11 @@ The host can change all of this in the lobby, and everything beyond the basics c
 | Errands calm giggles | On or off | Off |
 | Sprinting | On or off | |
 | Minimap | On or off | Off |
-| Jail camping limit | 15–60 s, or none. South Brunswick High only | None |
+| Jail camping limit | 15–60 s, or none | None |
 
 | Points | |
 |---|---|
-| Undercover | 25 per errand, 50 for the full list, 100 for not being caught, 15 for goofing off (30 near the detective), 40 per friend let out of Manny's Room |
+| Undercover | 25 per errand, 50 for the full list, 100 for not being caught, 15 for goofing off (30 near the detective), 40 per friend let out of jail |
 | Detective | 60 per catch, 100 for catching everyone, 10 per spare guess. With several detectives, catches are your own and the rest is shared |
 
 **If someone drops out,** their character carries on by itself so nobody can tell. They get it back if they return within 30 seconds, and after that it stays on as a real NPC. If the detective is gone for 30 seconds, the round is called off with no points. Anyone who joins mid-round watches until the next one.
@@ -179,7 +187,7 @@ The server decides everything: positions, collisions, objectives, tags, the cloc
 
 Your own character moves immediately and is corrected if the server disagrees. Everyone else is drawn 130 ms in the past so they glide between updates.
 
-**Adding a map** takes a layout in `shared/maps/`, an entry in `shared/maps/index.ts`, and a `Scenery` class in `client/game/` to draw it. Things too tall to see past are listed in `TALL` in `shared/map.ts`: cameras stop at them and detectives can't tag through them. The tests then check it by themselves: that everything is reachable, that no camera ends up inside a wall, that NPCs use all of it, and that nobody gets stuck.
+**Adding a map** takes a layout in `shared/maps/` with a jail in it, an entry in `shared/maps/index.ts`, and a `Scenery` class in `client/game/` to draw it. Things too tall to see past are listed in `TALL` in `shared/map.ts`: cameras stop at them and detectives can't tag through them. The tests then check it by themselves: that everything is reachable, that no camera ends up inside a wall, that NPCs use all of it, that nobody gets stuck, and that nobody gets out of the jail.
 
 ## Tests
 
