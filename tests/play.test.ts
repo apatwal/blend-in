@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { lobby, playing, until } from './harness';
+
+describe('a round over the network', () => {
+  it('gives each player only what they may know', async () => {
+    const list = await lobby(['A', 'B', 'C', 'D']);
+    await list[0].start();
+    await until(() => list.every((c) => c.role?.role !== 'spectator' && c.snap), 'roles');
+    const det = list.find((c) => c.role.role === 'detective')!;
+    const under = list.filter((c) => c.role.role === 'undercover');
+    expect(under).toHaveLength(3);
+    // Blindfolded during the countdown.
+    expect(det.room.phase).toBe('countdown');
+    expect(det.snap!.entities).toHaveLength(0);
+    expect(under[0].snap!.entities).toHaveLength(54);
+    await until(() => det.snap!.entities.length === 54, 'blindfold off');
+
+    // Nobody has been told about any character but their own.
+    expect(new Set(under.map((c) => c.role.entity)).size).toBe(3);
+    for (const c of list) {
+      expect(c.log.filter(([n]) => n === 'role').at(-1)![1]).toEqual(c.role);
+      for (const [name, data] of c.log) {
+        if (name === 'role') continue;
+        expect(['room', 'reveal', 'event']).toContain(name);
+        const text = JSON.stringify(data) ?? '';
+        expect(text).not.toContain('"entity"');
+        expect(text).not.toContain('objective');
+      }
+    }
+    expect(Object.keys(det.room.players[0]).sort()).toEqual(['connected', 'detectiveCount', 'id', 'name', 'ready', 'score', 'status']);
+    expect(Object.keys(det.room.round!).sort()).toEqual(['cleared', 'detectiveEntity', 'detectiveId', 'guessesLeft', 'number', 'outfit', 'undercoverLeft']);
+  });
+
+  it('plays to a detective win, then replays with a new detective and running scores', async () => {
+    const { list, det, under } = await playing(['A', 'B', 'C']);
+    expect(await under[0].sock.emitWithAck('tag', under[1].role.entity!)).toMatchObject({ ok: false });
+    const target = under[0].role.entity!;
+    expect(await det.hunt(target)).toEqual({ ok: true });
+    await until(() => under[0].role.role === 'spectator', 'caught player to spectate');
+    await until(() => !det.at(target), 'caught character to vanish');
+    // The spectator learns nothing about who is left.
+    expect(under[0].role.entity).toBeNull();
+    expect(JSON.stringify(under[0].room)).not.toContain('"entity"');
+    expect(await det.hunt(under[1].role.entity!)).toEqual({ ok: true });
+    await until(() => list.every((c) => c.reveal), 'reveal');
+    expect(det.reveal!.outcome).toBe('detective');
+    expect(det.reveal!.players.find((p) => p.id === under[0].seat.playerId)).toMatchObject({ entity: target, fate: 'caught' });
+    await until(() => det.room.players.some((p) => p.score > 0), 'scores');
+    const score = det.room.players.find((p) => p.id === det.seat.playerId)!.score;
+    expect(score).toBeGreaterThan(200);
+
+    // Straight into another round, with somebody else on duty and scores kept.
+    expect(await list[0].start()).toEqual({ ok: true });
+    await until(() => list.every((c) => c.room.round?.number === 2 && c.room.phase === 'playing'), 'round 2');
+    expect(det.reveal).toBeNull();
+    expect(det.role.role).toBe('undercover');
+    expect(det.room.round!.detectiveId).not.toBe(det.seat.playerId);
+    expect(det.room.players.find((p) => p.id === det.seat.playerId)!.score).toBe(score);
+  }, 60_000);
+});

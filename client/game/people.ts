@@ -1,0 +1,338 @@
+import * as THREE from 'three';
+import { WALK_SPEED } from '../../shared/constants';
+import { Act } from '../../shared/map';
+import type { EntityState } from '../../shared/snapshot';
+import { Kit } from './kit';
+
+interface Outfit { coat: string; trim: string; hat: string; band: string; legs: string; shoes: string }
+/** One per round, worn by the entire town. */
+const OUTFITS: Outfit[] = [
+  { coat: '#f0b93a', trim: '#fff3d9', hat: '#e4553a', band: '#fff3d9', legs: '#3f5668', shoes: '#2d2430' },
+  { coat: '#3fa08f', trim: '#ffe3a8', hat: '#ffb52e', band: '#2d6b60', legs: '#5a4257', shoes: '#33222f' },
+  { coat: '#e4684a', trim: '#ffe9cf', hat: '#3c6f8c', band: '#ffe9cf', legs: '#4a4a63', shoes: '#2a2530' },
+  { coat: '#8f79c4', trim: '#fff0d2', hat: '#f2b8c2', band: '#6b4f9c', legs: '#3d4a5e', shoes: '#2b2632' },
+  { coat: '#7fae4c', trim: '#fff6d8', hat: '#8a4f34', band: '#ffcf5e', legs: '#5b4a3a', shoes: '#30241f' },
+  { coat: '#e98ba0', trim: '#fff4e4', hat: '#2f7f7a', band: '#ffd9df', legs: '#4c4468', shoes: '#2a2433' },
+];
+const SKIN = '#f1bd92';
+
+interface Look { torso: Kit; head: Kit; arm: Kit; leg: Kit }
+
+function townsfolk(o: Outfit): Look {
+  const torso = new Kit()
+    .cyl(0.33, 0.21, 0.66, 8, o.coat, 0, -0.06, 0)
+    .cyl(0.345, 0.335, 0.1, 8, o.trim, 0, -0.08, 0)
+    .cyl(0.25, 0.23, 0.15, 8, o.trim, 0, 0.52, 0)
+    .box(0.12, 0.3, 0.07, o.trim, 0.1, 0.28, 0.22, [-0.12, 0, 0.12]);
+  for (const y of [0.1, 0.28]) torso.ball(0.032, o.shoes, -0.04, y, 0.3 - y * 0.16, 1, 0);
+  const head = new Kit()
+    .ball(0.27, SKIN, 0, 0.24, 0, [1, 1.02, 0.96])
+    .ball(0.055, '#e39a72', 0, 0.2, 0.27, 1, 0)
+    .ball(0.034, '#2a1f28', -0.1, 0.27, 0.235, [1, 1.35, 0.7])
+    .ball(0.034, '#2a1f28', 0.1, 0.27, 0.235, [1, 1.35, 0.7])
+    .ball(0.045, '#eda184', -0.17, 0.17, 0.19, [1, 0.7, 0.6], 0)
+    .ball(0.045, '#eda184', 0.17, 0.17, 0.19, [1, 0.7, 0.6], 0)
+    .ball(0.262, '#5b3a2a', 0, 0.27, -0.05, [1.02, 0.95, 0.95])
+    .cyl(0.38, 0.29, 0.1, 10, o.hat, 0, 0.36, 0)
+    .cyl(0.29, 0.28, 0.07, 10, o.band, 0, 0.44, 0)
+    .cyl(0.28, 0.21, 0.17, 10, o.hat, 0, 0.5, 0);
+  return { torso, head, arm: arm(o.coat, o.trim, SKIN), leg: leg(o.legs, o.shoes) };
+}
+const arm = (sleeve: string, cuff: string, hand: string) => new Kit()
+  .cyl(0.085, 0.1, 0.36, 6, sleeve, 0, -0.36, 0).cyl(0.095, 0.095, 0.06, 6, cuff, 0, -0.39, 0).ball(0.088, hand, 0, -0.44, 0);
+const leg = (cloth: string, shoe: string) => new Kit()
+  .cyl(0.1, 0.13, 0.38, 6, cloth, 0, -0.38, 0).box(0.19, 0.12, 0.31, shoe, 0, -0.48, 0.05);
+
+function detective(): Look {
+  const coat = '#5d4a44';
+  const dark = '#3b2d2c';
+  const torso = new Kit()
+    .cyl(0.42, 0.24, 0.82, 8, coat, 0, -0.2, 0)
+    .cyl(0.335, 0.325, 0.09, 8, dark, 0, 0.12, 0)
+    .box(0.13, 0.11, 0.05, '#ffb52e', 0, 0.11, 0.32)
+    .cyl(0.3, 0.33, 0.2, 8, coat, 0, 0.5, 0)
+    .box(0.1, 0.24, 0.06, '#d2402c', 0, 0.36, 0.25, [-0.15, 0, 0]);
+  const head = new Kit()
+    .ball(0.27, SKIN, 0, 0.24, 0, [1, 1.02, 0.96]).ball(0.07, '#e39a72', 0, 0.2, 0.27, 1, 0)
+    .ball(0.034, '#2a1f28', -0.1, 0.27, 0.235, [1, 1.1, 0.7]).ball(0.034, '#2a1f28', 0.1, 0.27, 0.235, [1, 1.1, 0.7])
+    .box(0.3, 0.07, 0.07, '#4a2f25', 0, 0.09, 0.25)
+    .cyl(0.56, 0.54, 0.05, 12, coat, 0, 0.38, 0).cyl(0.31, 0.3, 0.09, 10, '#d2402c', 0, 0.42, 0)
+    .cyl(0.3, 0.24, 0.24, 10, coat, 0, 0.48, 0);
+  return { torso, head, arm: arm(coat, dark, SKIN), leg: leg('#2f2a35', '#1f1a22') };
+}
+
+/** Googly eyes and a tongue, worn over the usual face while goofing off. */
+const silly = () => new Kit()
+  .ball(0.155, '#fffdf5', -0.14, 0.3, 0.25, [1, 1.1, 0.8]).ball(0.175, '#fffdf5', 0.15, 0.32, 0.25, [1, 1.1, 0.8])
+  .ball(0.066, '#2a1f28', -0.09, 0.26, 0.365, 1, 0).ball(0.066, '#2a1f28', 0.19, 0.38, 0.375, 1, 0)
+  .ball(0.125, '#5b1d2a', 0, 0.09, 0.22, [1.3, 0.85, 0.6])
+  .box(0.16, 0.06, 0.24, '#ff5f7a', 0, 0.02, 0.36, [0.7, 0, 0]).ball(0.082, '#ff5f7a', 0, -0.03, 0.46, [1, 0.7, 1]).build();
+
+/** Joint angles and offsets that make up a pose. */
+const P = { lift: 0, lean: 1, roll: 2, twist: 3, nod: 4, look: 5, lx: 6, lz: 7, rx: 8, rz: 9, legL: 10, legR: 11 } as const;
+const JOINTS = 12;
+
+interface Person {
+  pose: Float32Array;
+  act: Act;
+  since: number;
+  stride: number;
+  x: number;
+  z: number;
+  h: number;
+  seen: number;
+  /** Personal rhythm, so sixty people do not sway in unison. */
+  beat: number;
+}
+
+/** Sets the pose for an act. Everybody is animated by this one function. */
+function strike(p: Float32Array, act: Act, s: number, stride: number, beat: number) {
+  p.fill(0);
+  const breath = Math.sin(s * 2.1 + beat) * 0.02;
+  p[P.lz] = 0.12;
+  p[P.rz] = -0.12;
+  p[P.lift] = breath * 0.4;
+  switch (act) {
+    case Act.Walk: {
+      const c = Math.sin(stride);
+      p[P.legL] = c * 0.75;
+      p[P.legR] = -c * 0.75;
+      p[P.lx] = -c * 0.6;
+      p[P.rx] = c * 0.6;
+      p[P.lift] = Math.abs(Math.cos(stride)) * 0.07;
+      p[P.roll] = c * 0.045;
+      p[P.lean] = 0.07;
+      break;
+    }
+    case Act.Idle:
+      // Glance around now and then.
+      p[P.look] = Math.sin(s * 0.55 + beat * 3) > 0.35 ? Math.sin(s * 0.9 + beat) * 0.7 : 0;
+      p[P.roll] = Math.sin(s * 0.8 + beat) * 0.025;
+      break;
+    case Act.Sit:
+    case Act.Sip:
+    case Act.Play: {
+      p[P.lift] = -0.02;
+      p[P.legL] = p[P.legR] = -1.45;
+      p[P.lx] = p[P.rx] = -0.55;
+      if (act === Act.Sit) p[P.look] = Math.sin(s * 0.5 + beat) * 0.5;
+      if (act === Act.Sip) {
+        const up = Math.max(0, Math.sin(s * 1.5 - 0.6)) ** 0.6;
+        p[P.rx] = -0.9 - up * 1.25;
+        p[P.rz] = 0.1 + up * 0.35;
+        p[P.nod] = -up * 0.22;
+      }
+      if (act === Act.Play) {
+        const reach = Math.max(0, Math.sin(s * 1.7 - 0.8));
+        p[P.rx] = -0.8 - reach * 0.7;
+        p[P.lean] = 0.12 + reach * 0.16;
+        p[P.nod] = 0.25;
+        p[P.lx] = -1.5;
+        p[P.lz] = -0.35;
+      }
+      break;
+    }
+    case Act.Reach: {
+      const r = Math.max(0, Math.sin(s * 2.6));
+      p[P.rx] = -0.7 - r * 0.9;
+      p[P.lx] = -0.3 - (1 - r) * 0.3;
+      p[P.lean] = 0.08 + r * 0.14;
+      p[P.nod] = 0.15;
+      break;
+    }
+    case Act.Toss: {
+      const c = (s * 0.75) % 1;
+      const wind = c < 0.55 ? c / 0.55 : 0;
+      const throwing = c >= 0.55 ? Math.sin(((c - 0.55) / 0.45) * Math.PI) : 0;
+      p[P.rx] = 0.5 * wind - throwing * 2.3;
+      p[P.twist] = wind * 0.3 - throwing * 0.25;
+      p[P.lean] = throwing * 0.16;
+      break;
+    }
+    case Act.Look:
+      p[P.lean] = 0.16;
+      p[P.nod] = Math.sin(s * 1.1) * 0.12 - 0.05;
+      p[P.look] = Math.sin(s * 1.6) * 0.3;
+      p[P.lx] = 0.45;
+      p[P.rx] = -2.0;
+      p[P.rz] = 0.42;
+      break;
+    case Act.Bend:
+      p[P.lean] = 0.62 + Math.sin(s * 2) * 0.06;
+      p[P.nod] = 0.1;
+      p[P.lx] = p[P.rx] = -0.75 + Math.sin(s * 3) * 0.12;
+      break;
+    case Act.Dance: {
+      const b = s * 7;
+      p[P.lift] = Math.abs(Math.sin(b)) * 0.13;
+      p[P.roll] = Math.sin(b) * 0.16;
+      p[P.twist] = Math.sin(b * 0.5) * 0.5;
+      p[P.lx] = -1.6 + Math.sin(b) * 0.9;
+      p[P.rx] = -1.6 - Math.sin(b) * 0.9;
+      p[P.lz] = 0.6;
+      p[P.rz] = -0.6;
+      p[P.legL] = Math.max(0, Math.sin(b)) * -0.6;
+      p[P.legR] = Math.max(0, -Math.sin(b)) * -0.6;
+      break;
+    }
+    case Act.Startled:
+      p[P.lift] = Math.max(0, 0.35 - s * 1.4) * Math.abs(Math.sin(s * 14));
+      p[P.lean] = -0.16;
+      p[P.lx] = p[P.rx] = -0.5;
+      p[P.lz] = 0.95;
+      p[P.rz] = -0.95;
+      p[P.look] = Math.sin(s * 7) * 0.3;
+      break;
+    case Act.Goof: {
+      // Three daft hops with a wiggle, spinning round on the second.
+      const hop = Math.abs(Math.sin(s * 6.3));
+      p[P.lift] = hop * 0.62;
+      p[P.roll] = Math.sin(s * 12.6) * 0.3;
+      p[P.twist] = s > 0.5 && s < 1 ? (s - 0.5) * 2 * Math.PI * 2 : Math.sin(s * 9) * 0.35;
+      p[P.lx] = -2.5 + Math.sin(s * 25) * 0.5;
+      p[P.rx] = -2.5 - Math.sin(s * 25) * 0.5;
+      p[P.lz] = 0.8;
+      p[P.rz] = -0.8;
+      p[P.legL] = -hop * 0.7;
+      p[P.legR] = hop * 0.7;
+      p[P.nod] = -0.42;
+      p[P.look] = Math.sin(s * 16) * 0.3;
+      break;
+    }
+    case Act.Cheer:
+      p[P.lift] = Math.abs(Math.sin(s * 5 + beat)) * 0.07;
+      p[P.lx] = p[P.rx] = -2.6;
+      p[P.lz] = 0.35 + Math.sin(s * 10 + beat) * 0.2;
+      p[P.rz] = -0.35 - Math.sin(s * 10 + beat) * 0.2;
+      break;
+  }
+}
+
+const HIP = 0.52;
+
+export class People {
+  private parts: Record<'torso' | 'head' | 'armL' | 'armR' | 'legL' | 'legR' | 'cup' | 'face', THREE.InstancedMesh>;
+  private readonly group = new THREE.Group();
+  private readonly material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  private readonly persons = new Map<number, Person>();
+  private readonly target = new Float32Array(JOINTS);
+  private outfit = -1;
+  private frame = 0;
+  /** Fires on each footfall of the followed character. */
+  onStep: (id: number) => void = () => {};
+
+  constructor(scene: THREE.Scene, private readonly capacity: number, private readonly isDetective = false) {
+    const empty = new THREE.BufferGeometry();
+    const make = (geo: THREE.BufferGeometry = empty) => {
+      const m = new THREE.InstancedMesh(geo, this.material, capacity);
+      m.count = 0;
+      m.castShadow = true;
+      m.frustumCulled = false;
+      this.group.add(m);
+      return m;
+    };
+    this.parts = { torso: make(), head: make(), armL: make(), armR: make(), legL: make(), legR: make(), cup: make(new Kit().cyl(0.06, 0.08, 0.13, 7, '#fff6df').build()), face: make(silly()) };
+    scene.add(this.group);
+    this.setOutfit(0);
+  }
+
+  setOutfit(n: number) {
+    if (n === this.outfit) return;
+    this.outfit = n;
+    const look = this.isDetective ? detective() : townsfolk(OUTFITS[n % OUTFITS.length]);
+    const a = look.arm.build();
+    const l = look.leg.build();
+    const set = (m: THREE.InstancedMesh, g: THREE.BufferGeometry) => {
+      if (m.geometry !== g) m.geometry.dispose();
+      m.geometry = g;
+    };
+    set(this.parts.torso, look.torso.build());
+    set(this.parts.head, look.head.build());
+    set(this.parts.armL, a);
+    set(this.parts.armR, a);
+    set(this.parts.legL, l);
+    set(this.parts.legR, l);
+  }
+
+  forget() {
+    this.persons.clear();
+  }
+
+  draw(list: EntityState[], now: number, dt: number) {
+    this.frame++;
+    const ease = 1 - Math.exp(-dt * 13);
+    const turnEase = 1 - Math.exp(-dt * 12);
+    let cups = 0;
+    let faces = 0;
+    const n = Math.min(list.length, this.capacity);
+    for (let i = 0; i < n; i++) {
+      const e = list[i];
+      let p = this.persons.get(e.id);
+      if (!p) {
+        p = { pose: new Float32Array(JOINTS), act: e.act, since: now, stride: 0, x: e.x, z: e.z, h: e.h, seen: 0, beat: (e.id * 2.399) % 6.28 };
+        this.persons.set(e.id, p);
+      }
+      if (p.act !== e.act) {
+        p.act = e.act;
+        p.since = now;
+      }
+      const moved = Math.hypot(e.x - p.x, e.z - p.z);
+      if (e.act === Act.Walk) {
+        const before = Math.floor(p.stride / Math.PI);
+        p.stride += Math.min(moved, WALK_SPEED * 2 * dt) * 4.4;
+        if (Math.floor(p.stride / Math.PI) !== before) this.onStep(e.id);
+      }
+      // Short hops, like sliding onto a bench, are eased; real jumps are not.
+      const follow = moved > 0.3 && moved < 1.6 ? 1 - Math.exp(-dt * 14) : 1;
+      p.x += (e.x - p.x) * follow;
+      p.z += (e.z - p.z) * follow;
+      p.h += Math.atan2(Math.sin(e.h - p.h), Math.cos(e.h - p.h)) * turnEase;
+      p.seen = this.frame;
+      strike(this.target, e.act, now - p.since, p.stride, p.beat);
+      if (e.act !== Act.Goof) p.pose[P.twist] = Math.atan2(Math.sin(p.pose[P.twist]), Math.cos(p.pose[P.twist]));
+      for (let j = 0; j < JOINTS; j++) p.pose[j] += (this.target[j] - p.pose[j]) * ease;
+      this.place(i, p);
+      if (e.act === Act.Goof) this.parts.face.setMatrixAt(faces++, HEAD);
+      if (e.act === Act.Sip) {
+        CUP.multiplyMatrices(ARM_R, GRIP);
+        this.parts.cup.setMatrixAt(cups++, CUP);
+      }
+    }
+    for (const [id, p] of this.persons) if (p.seen !== this.frame) this.persons.delete(id);
+    for (const m of Object.values(this.parts)) {
+      m.count = m === this.parts.cup ? cups : m === this.parts.face ? faces : n;
+      m.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private place(i: number, p: Person) {
+    const q = p.pose;
+    const m = this.parts;
+    joint(ROOT, null, p.x, HIP + q[P.lift], p.z, 0, Math.PI / 2 - p.h, 0);
+    joint(TORSO, ROOT, 0, 0, 0, q[P.lean], q[P.twist], q[P.roll]);
+    m.torso.setMatrixAt(i, TORSO);
+    joint(HEAD, TORSO, 0, 0.6, 0, q[P.nod], q[P.look], 0);
+    m.head.setMatrixAt(i, HEAD);
+    joint(LIMB, TORSO, 0.27, 0.5, 0, q[P.lx], 0, q[P.lz]);
+    m.armL.setMatrixAt(i, LIMB);
+    joint(ARM_R, TORSO, -0.27, 0.5, 0, q[P.rx], 0, q[P.rz]);
+    m.armR.setMatrixAt(i, ARM_R);
+    joint(LIMB, ROOT, 0.13, 0, 0, q[P.legL], 0, 0);
+    m.legL.setMatrixAt(i, LIMB);
+    joint(LIMB, ROOT, -0.13, 0, 0, q[P.legR], 0, 0);
+    m.legR.setMatrixAt(i, LIMB);
+  }
+}
+
+const ROOT = new THREE.Matrix4();
+const TORSO = new THREE.Matrix4();
+const LIMB = new THREE.Matrix4();
+const HEAD = new THREE.Matrix4();
+const ARM_R = new THREE.Matrix4();
+const CUP = new THREE.Matrix4();
+const GRIP = new THREE.Matrix4().makeRotationX(1.9).setPosition(0, -0.5, 0.06);
+const euler = new THREE.Euler();
+function joint(out: THREE.Matrix4, parent: THREE.Matrix4 | null, x: number, y: number, z: number, rx: number, ry: number, rz: number) {
+  out.makeRotationFromEuler(euler.set(rx, ry, rz, 'YXZ')).setPosition(x, y, z);
+  if (parent) out.premultiply(parent);
+}

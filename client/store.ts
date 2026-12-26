@@ -1,0 +1,64 @@
+import { useSyncExternalStore } from 'react';
+import type { PrivateRole, Reveal, RoomState, Seat } from '../shared/protocol';
+
+export interface Toast {
+  id: number;
+  text: string;
+  tone: 'plain' | 'good' | 'bad';
+}
+
+export interface AppState {
+  link: 'connecting' | 'online' | 'offline';
+  /** A saved seat is being reclaimed after a reload or a dropped connection. */
+  resuming: boolean;
+  seat: Seat | null;
+  room: RoomState | null;
+  role: PrivateRole;
+  reveal: Reveal | null;
+  toasts: Toast[];
+  /** Shown on the home screen. */
+  message: string;
+  /** Whole seconds left in the current phase. */
+  timeLeft: number;
+  /** What E would do right now. */
+  prompt: { label: string; onList: boolean } | null;
+  /** 0..1 while the player's own character is busy with something. */
+  progress: { value: number; label: string; seated: boolean } | null;
+  /** The urge to goof off: whole seconds left (-1: switched off) and until it can be done again. */
+  giggle: { left: number; rest: number };
+  /** The character the detective would tag. */
+  target: 'none' | 'far' | 'ready';
+  muted: boolean;
+  /** Show on-screen controls. */
+  touch: boolean;
+  /** Which player the end-of-round camera is showing. */
+  spotlight: string | null;
+}
+
+export const NO_ROLE: PrivateRole = { role: 'spectator', entity: null, objectives: [] };
+
+let state: AppState = {
+  link: 'connecting', resuming: false, seat: null, room: null, role: NO_ROLE, reveal: null, toasts: [], message: '',
+  timeLeft: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, target: 'none', muted: false, touch: false, spotlight: null,
+};
+const listeners = new Set<() => void>();
+
+export const getState = () => state;
+export function setState(patch: Partial<AppState>) {
+  state = { ...state, ...patch };
+  for (const l of listeners) l();
+}
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+export function useApp<T>(select: (s: AppState) => T): T {
+  return useSyncExternalStore(subscribe, () => select(state));
+}
+
+let nextToast = 1;
+export function toast(text: string, tone: Toast['tone'] = 'plain') {
+  const id = nextToast++;
+  setState({ toasts: [...state.toasts.slice(-3), { id, text, tone }] });
+  setTimeout(() => setState({ toasts: state.toasts.filter((t) => t.id !== id) }), 4200);
+}

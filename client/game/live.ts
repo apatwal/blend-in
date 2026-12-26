@@ -1,0 +1,142 @@
+import { DETECTIVE_SPEED, DT, WALK_SPEED } from '../../shared/constants';
+import type { Act } from '../../shared/map';
+import type { Press, SelfState } from '../../shared/protocol';
+import { makeBody, stepBody, visibleAct, type Body, type Dir } from '../../shared/sim';
+import { decodeSnapshot, type EntityState } from '../../shared/snapshot';
+
+/** How far in the past other characters are drawn, so there is always a next snapshot to glide towards. */
+const DELAY_MS = 130;
+
+interface Frame {
+  /** Server time of the snapshot, ms. */
+  time: number;
+  entities: Map<number, EntityState>;
+}
+
+/**
+ * The client's picture of a running round. Other characters are interpolated between
+ * snapshots. The player's own character is predicted locally with the server's own
+ * movement code, then corrected whenever the server disagrees.
+ */
+export class Live {
+  timeLeft = 0;
+  /** Seconds until the giggles win, or -1 when they are switched off. */
+  giggle = -1;
+  /** Seconds until goofing off is possible again. */
+  rest = 0;
+  /** The player's own character as predicted, or null when there is none. */
+  me: Body | null = null;
+  private frames: Frame[] = [];
+  private clock = 0;
+  private lastTick = -1;
+  private pending: { seq: number; dir: Dir }[] = [];
+  private seq = 0;
+  private prev = { x: 0, z: 0 };
+  private err = { x: 0, z: 0 };
+  private carry = 0;
+
+  constructor(private readonly send: (seq: number, dir: Dir, press: Press) => void) {}
+
+  reset() {
+    this.frames = [];
+    this.lastTick = -1;
+    this.pending = [];
+    this.me = null;
+    this.err = { x: 0, z: 0 };
+    this.timeLeft = 0;
+  }
+
+  onSnapshot(data: ArrayBuffer | Uint8Array, self: SelfState | null, now: number, detective: boolean) {
+    const snap = decodeSnapshot(data);
+    if (snap.tick < this.lastTick) this.reset();
+    this.lastTick = snap.tick;
+    this.timeLeft = snap.timeLeft;
+    const time = snap.tick * DT * 1000;
+    const sample = time - now;
+    if (!this.frames.length || Math.abs(sample - this.clock) > 400) this.clock = sample;
+    else this.clock += (sample - this.clock) * 0.08;
+    this.frames.push({ time, entities: new Map(snap.entities.map((e) => [e.id, e])) });
+    if (this.frames.length > 30) this.frames.shift();
+    this.reconcile(self, detective ? DETECTIVE_SPEED : WALK_SPEED);
+  }
+
+  private reconcile(self: SelfState | null, speed: number) {
+    if (!self) {
+      this.me = null;
+      this.pending = [];
+      return;
+    }
+    const [ack, x, z, h, stage, slot, t, armed, daze, goof, sprint, giggle, rest] = self;
+    this.giggle = giggle;
+    this.rest = rest;
+    const before = this.me;
+    const me: Body = { ...makeBody(x, z, h, speed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint };
+    this.pending = this.pending.filter((p) => p.seq > ack);
+    let last = { x, z };
+    for (const p of this.pending) {
+      last = { x: me.x, z: me.z };
+      stepBody(me, p.dir);
+    }
+    if (before) {
+      // Keep drawing from where the character was, and let the difference fade out.
+      this.err.x += before.x - me.x;
+      this.err.z += before.z - me.z;
+      if (Math.hypot(this.err.x, this.err.z) > 3) this.err = { x: 0, z: 0 };
+      this.prev.x += me.x - before.x;
+      this.prev.z += me.z - before.z;
+      if (!this.pending.length) me.moving = before.moving && me.stage === before.stage;
+    } else {
+      this.prev = last;
+      this.err = { x: 0, z: 0 };
+    }
+    this.me = me;
+  }
+
+  /** Runs local prediction in fixed steps, sending exactly one input per step. */
+  advance(dt: number, dir: Dir, takePress: () => Press) {
+    this.carry = Math.min(this.carry + dt, DT * 6);
+    while (this.carry >= DT) {
+      this.carry -= DT;
+      if (!this.me) continue;
+      const seq = ++this.seq;
+      this.send(seq, dir, takePress());
+      this.pending.push({ seq, dir });
+      if (this.pending.length > 90) this.pending.shift();
+      this.prev = { x: this.me.x, z: this.me.z };
+      stepBody(this.me, dir);
+    }
+    const fade = Math.exp(-dt * 11);
+    this.err.x *= fade;
+    this.err.z *= fade;
+  }
+
+  /** Characters as they should be drawn at this moment. */
+  view(now: number, myEntity: number | null): EntityState[] {
+    const { frames } = this;
+    if (!frames.length) return [];
+    const t = now + this.clock - DELAY_MS;
+    let i = frames.length - 1;
+    while (i > 0 && frames[i].time > t) i--;
+    const a = frames[i];
+    const b = frames[Math.min(i + 1, frames.length - 1)];
+    const k = a === b ? 0 : Math.max(0, Math.min(1, (t - a.time) / (b.time - a.time)));
+    const out: EntityState[] = [];
+    for (const e of a.entities.values()) {
+      const n = b.entities.get(e.id);
+      if (!n) continue;
+      if (e.id === myEntity && this.me) continue;
+      out.push({ id: e.id, act: (k > 0.5 ? n.act : e.act) as Act, h: n.h, x: e.x + (n.x - e.x) * k, z: e.z + (n.z - e.z) * k });
+    }
+    if (this.me && myEntity !== null) {
+      const f = this.carry / DT;
+      out.push({
+        id: myEntity,
+        act: visibleAct(this.me),
+        h: this.me.h,
+        x: this.prev.x + (this.me.x - this.prev.x) * f + this.err.x,
+        z: this.prev.z + (this.me.z - this.prev.z) * f + this.err.z,
+      });
+    }
+    return out;
+  }
+}

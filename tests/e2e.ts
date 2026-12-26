@@ -1,0 +1,473 @@
+/**
+ * Plays the built game in real browsers with real key presses and clicks.
+ * Three rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made
+ * of several tabs of the same browser, and one of phones played by touch.
+ *
+ *   npm run build && npm run test:e2e
+ *   npm run test:e2e -- phones          only the named rooms
+ *
+ * CLIENT_DIR points it at a build other than dist/client.
+ */
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { chromium, webkit, type Browser, type CDPSession, type Page } from 'playwright';
+import { SETTING_LIMITS } from '../shared/constants';
+import { KIND_LIST, KINDS, SLOTS, type Kind } from '../shared/map';
+import { findPath } from '../shared/nav';
+import type { EntityState } from '../shared/snapshot';
+import { createApp } from '../server/app';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const shots = `${root}test-results`;
+mkdirSync(shots, { recursive: true });
+
+const app = createApp({
+  staticDir: process.env.CLIENT_DIR ?? `${root}dist/client`,
+  countdown: 3,
+  limits: { ...SETTING_LIMITS, duration: { min: 15, max: 180, step: 15 } },
+});
+const url = `http://localhost:${await app.listen(0)}`;
+
+type View = { me: number | null; zoom: number; target: number | null; rest: number; entities: (EntityState & { screen: [number, number] })[] };
+const KEYS: string[][] = [[], ['d', 's'], ['s'], ['s', 'a'], ['a'], ['a', 'w'], ['w'], ['w', 'd'], ['d']];
+const problems: string[] = [];
+
+/** Several fingers on one screen: genuine touches in Chrome, equivalent pointer events in WebKit. */
+class Fingers {
+  private down = new Map<number, { x: number; y: number }>();
+  constructor(private readonly page: Page, private readonly cdp: CDPSession | null) {}
+  private async send(type: 'touchStart' | 'touchMove' | 'touchEnd', id: number, x: number, y: number) {
+    if (this.cdp) {
+      await this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [...this.down].map(([i, p]) => ({ id: i, ...p })) });
+      return;
+    }
+    await this.page.evaluate(([t, i, px, py]) => {
+      const w = window as unknown as { touched?: Record<number, Element> };
+      const map = (w.touched ??= {});
+      if (t === 'touchStart') map[i as number] = document.elementFromPoint(px as number, py as number)!;
+      const name = { touchStart: 'pointerdown', touchMove: 'pointermove', touchEnd: 'pointerup' }[t as string]!;
+      map[i as number].dispatchEvent(new PointerEvent(name, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 100 + (i as number), clientX: px as number, clientY: py as number }));
+    }, [type, id, x, y] as const);
+  }
+  async press(id: number, x: number, y: number) {
+    this.down.set(id, { x, y });
+    await this.send('touchStart', id, x, y);
+  }
+  async move(id: number, x: number, y: number) {
+    this.down.set(id, { x, y });
+    await this.send('touchMove', id, x, y);
+  }
+  async lift(id: number) {
+    const { x, y } = this.down.get(id)!;
+    this.down.delete(id);
+    await this.send('touchEnd', id, x, y);
+  }
+  async tap(id: number, x: number, y: number) {
+    await this.press(id, x, y);
+    await this.page.waitForTimeout(50);
+    await this.lift(id);
+  }
+}
+
+class Tab {
+  private held: string[] = [];
+  fingers: Fingers | null = null;
+  private thumb = false;
+  /**
+   * Playwright's WebKit reports wrong coordinates for mouse input on macOS 26, even on a blank page.
+   * There, clicks are dispatched to the page directly; the keyboard is unaffected.
+   */
+  constructor(readonly name: string, readonly page: Page, private readonly brokenMouse = false) {
+    // esbuild wraps named functions in a helper that does not exist inside the page.
+    void page.addInitScript('globalThis.__name = (f) => f');
+    page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
+    page.on('console', (m) => { if (m.type() === 'error') problems.push(`${name}: ${m.text()}`); });
+  }
+  static async open(browser: Browser, name: string) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 760 } });
+    return new Tab(name, await context.newPage(), browser.browserType().name() === 'webkit');
+  }
+  /** A phone, upright or on its side. */
+  static async phone(browser: Browser, name: string, width: number, height: number) {
+    const safari = browser.browserType().name() === 'webkit';
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    // Made-up pointer events cannot be captured; real ones can.
+    if (safari) await page.addInitScript(() => { Element.prototype.setPointerCapture = () => {}; });
+    const tab = new Tab(name, page, safari);
+    tab.fingers = new Fingers(page, safari ? null : await context.newCDPSession(page));
+    return tab;
+  }
+  view = () => this.page.evaluate(() => (window as unknown as { blendin: { debug(): unknown } }).blendin.debug()) as Promise<View>;
+  sees = (text: string | RegExp, timeout = 15_000) => this.page.getByText(text).first().waitFor({ timeout });
+  has = async (text: string | RegExp) => (await this.page.getByText(text).count()) > 0;
+  click = async (name: string | RegExp) => {
+    const button = this.page.getByRole('button', { name });
+    if (!this.brokenMouse) return this.fingers ? button.tap() : button.click();
+    await button.and(this.page.locator(':enabled')).waitFor();
+    await button.dispatchEvent('click');
+  };
+  clickAt = async ([x, y]: [number, number]) => {
+    if (!this.brokenMouse) return this.page.mouse.click(x, y);
+    await this.page.evaluate(([cx, cy]) => {
+      document.elementFromPoint(cx, cy)!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, clientX: cx, clientY: cy }));
+    }, [x, y]);
+  };
+  shot = (file: string) => this.page.screenshot({ path: `${shots}/${file}.png` });
+
+  async create() {
+    await this.page.goto(`${url}/?debug=1`);
+    await this.page.getByLabel('Your nickname').fill(this.name);
+    await this.click('Create a room');
+    return (await this.page.getByTitle('Copy the code').textContent())!;
+  }
+  async join(code: string) {
+    await this.page.goto(`${url}/?room=${code}&debug=1`);
+    await this.page.getByLabel('Your nickname').fill(this.name);
+    await this.click(`Join room ${code}`);
+    await this.click('I’m ready');
+  }
+  private async steer(dir: number) {
+    if (this.fingers) {
+      const { width, height } = this.page.viewportSize()!;
+      const [x, y] = [width * 0.24, height * 0.74];
+      if (dir && !this.thumb) await this.fingers.press(1, x, y);
+      if (!dir && this.thumb) await this.fingers.lift(1);
+      this.thumb = dir > 0;
+      const a = (dir * Math.PI) / 4;
+      if (dir) await this.fingers.move(1, x + Math.cos(a) * 44, y + Math.sin(a) * 36);
+      return;
+    }
+    const want = KEYS[dir];
+    for (const k of this.held) if (!want.includes(k)) await this.page.keyboard.up(k);
+    for (const k of want) if (!this.held.includes(k)) await this.page.keyboard.down(k);
+    this.held = want;
+  }
+  /** Waits until the square is in view, and the blindfold off. */
+  crowded = () => this.page.waitForFunction(() => (window as unknown as { blendin: { debug(): View } }).blendin.debug().entities.length > 1);
+  /** Waits until goofing off is possible: the giggles may have struck on their own just now. */
+  rested = () => this.page.waitForFunction(() => (window as unknown as { blendin: { debug(): View } }).blendin.debug().rest <= 0, null, { timeout: 25_000 });
+  /** Presses E, or the big button. */
+  async act() {
+    if (!this.fingers) return this.page.keyboard.press('e');
+    const box = (await this.page.locator('.pad .act').boundingBox())!;
+    await this.fingers.tap(2, box.x + box.width / 2, box.y + box.height / 2);
+  }
+  /** Fails if a panel leaves the screen or covers another. */
+  async tidy(where: string) {
+    const bad = await this.page.evaluate(() => {
+      const out: string[] = [];
+      if (document.documentElement.scrollWidth > innerWidth) out.push('page scrolls sideways');
+      const seen = ['.hud .timer', '.hud .card', '.corner', '.pad', '.action > *', '.briefing', '.stick', '.roster', '.sign']
+        .flatMap((s) => [...document.querySelectorAll(s)].map((e) => ({ s, r: e.getBoundingClientRect() })))
+        .filter(({ r }) => r.width > 0);
+      for (const { s, r } of seen) if (r.left < -1 || r.right > innerWidth + 1 || (s !== '.sign' && (r.top < -1 || r.bottom > innerHeight + 1))) out.push(`${s} is off screen`);
+      seen.forEach((a, i) => seen.slice(i + 1).forEach((b) => {
+        const x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+        const y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+        if (x > 2 && y > 2) out.push(`${a.s} overlaps ${b.s} by ${Math.round(x)}×${Math.round(y)}`);
+      }));
+      for (const e of document.querySelectorAll('.sign, .card')) if (e.scrollWidth > e.clientWidth + 1) out.push(`${e.className} content is cut off`);
+      return out;
+    });
+    assert.deepEqual(bad, [], `${this.name}, ${where}`);
+  }
+  /** Walks with WASD or the stick until within `near` of a moving or fixed target. */
+  async walk(target: (v: View) => { x: number; z: number }, near: number) {
+    for (const end = Date.now() + 40_000; Date.now() < end; ) {
+      const v = await this.view();
+      const me = v.entities.find((e) => e.id === v.me)!;
+      const t = target(v);
+      if (Math.hypot(me.x - t.x, me.z - t.z) < near) {
+        await this.steer(0);
+        return;
+      }
+      const wp = findPath(me.x, me.z, t.x, t.z).find((p) => Math.hypot(p.x - me.x, p.z - me.z) > 0.25) ?? t;
+      await this.steer(1 + (((Math.round(Math.atan2(wp.z - me.z, wp.x - me.x) / (Math.PI / 4)) % 8) + 8) % 8));
+      await this.page.waitForTimeout(40);
+    }
+    throw new Error(`${this.name} could not get there`);
+  }
+}
+
+const roles = async (tabs: Tab[]) => {
+  await Promise.all(tabs.map((t) => t.sees(/You’re the detective|You’re undercover/)));
+  const flags = await Promise.all(tabs.map((t) => t.has('You’re the detective')));
+  assert.equal(flags.filter(Boolean).length, 1, 'exactly one detective');
+  return { det: tabs[flags.indexOf(true)], under: tabs.filter((_, i) => !flags[i]) };
+};
+const say = (room: string, what: string) => console.log(`  ✓ [${room}] ${what}`);
+
+const errands: Record<string, Kind> = Object.fromEntries(KIND_LIST.map((k) => [KINDS[k].label, k]));
+async function runErrand(tab: Tab) {
+  for (const text of await tab.page.locator('.errands li').allTextContents()) {
+    const v = await tab.view();
+    const me = v.entities.find((e) => e.id === v.me)!;
+    const free = SLOTS.filter((s) => s.kind === errands[text] && !v.entities.some((e) => Math.hypot(e.x - s.px, e.z - s.pz) < 0.5))
+      .sort((p, q) => Math.hypot(p.x - me.x, p.z - me.z) - Math.hypot(q.x - me.x, q.z - me.z));
+    if (!free.length) continue;
+    await tab.walk(() => free[0], 0.7);
+    await tab.act();
+    if (await tab.page.locator('.errands .done').first().waitFor({ timeout: 8000 }).then(() => true, () => false)) return;
+  }
+  assert.fail(`${tab.name} never got an errand ticked off`);
+}
+
+/** Chrome and WebKit together: errands, tagging, spectating, reveal, reload, replay. */
+async function mixedRoom(chrome: Browser, safari: Browser) {
+  const tabs = await Promise.all([Tab.open(chrome, 'Mara'), Tab.open(safari, 'Teo'), Tab.open(chrome, 'Priya')]);
+  const code = await tabs[0].create();
+  await Promise.all(tabs.slice(1).map((t) => t.join(code)));
+  say('mixed', `Chrome and WebKit share room ${code}`);
+  await tabs[0].click('Start the round');
+  const { det, under } = await roles(tabs);
+  const blind = await det.view();
+  assert.deepEqual(blind.entities.filter((e) => e.id !== blind.me), [], 'the blindfolded detective is sent nobody else');
+  await det.sees('The case');
+  await det.crowded();
+  say('mixed', 'one detective, two undercover, blindfold on then off');
+
+  // Undercover: walk to an errand and do it with E.
+  const [a, b] = under;
+  await runErrand(a);
+  await a.shot('undercover');
+  say('mixed', 'walked with WASD and finished an errand with E');
+
+  // Goofing off: everybody sees the face, and the detective gets a marker.
+  await b.page.mouse.move(640, 500);
+  for (let i = 0; i < 6; i++) await b.page.mouse.wheel(0, -400);
+  await b.page.waitForTimeout(700);
+  await b.rested();
+  await b.page.keyboard.press('Space');
+  // Labels on the map have no size of their own, so "visible" does not apply to them.
+  await det.page.locator('.label.alert').first().waitFor({ state: 'attached', timeout: 3000 });
+  await b.shot('goof');
+  await det.shot('goof-alert');
+  assert.ok(await b.has(/for cheek/), 'goofing off on purpose pays');
+  assert.ok((await a.page.locator('.label.alert').count()) === 0, 'only the detective gets the marker');
+  say('mixed', `${b.name} goofed off and the detective was alerted`);
+
+  // Detective: catch one by clicking, the other with the keyboard.
+  const first = (await a.view()).me!;
+  const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
+  await det.walk(at(first), 1.6);
+  await det.shot('detective');
+  for (let i = 0; i < 6 && !(await det.has(`You caught ${a.name}!`)); i++) {
+    const e = at(first)(await det.view());
+    await det.clickAt(e.screen);
+    await det.page.waitForTimeout(400);
+  }
+  await a.sees('Cover blown');
+  await a.sees(/You’re watching/);
+  assert.equal((await a.view()).me, null);
+  assert.ok(!(await det.view()).entities.some((e) => e.id === first), 'the caught character is gone');
+  say('mixed', 'tagged with the mouse; the caught player spectates');
+
+  const second = (await b.view()).me!;
+  await b.page.reload();
+  await b.sees('Your errands');
+  assert.equal((await b.view()).me, second);
+  say('mixed', 'reloading mid-round gives the same character back');
+
+  await det.walk(at(second), 1.2);
+  for (let i = 0; i < 40 && !(await det.has('The detective wins')); i++) {
+    const v = await det.view();
+    const me = v.entities.find((e) => e.id === v.me)!;
+    // Only press Space once the ring is on the right person: the nearest one.
+    const near = v.entities.filter((e) => e.id !== v.me).sort((p, q) => Math.hypot(p.x - me.x, p.z - me.z) - Math.hypot(q.x - me.x, q.z - me.z));
+    if (near[0].id === second) await det.page.keyboard.press('Space');
+    else await det.walk(at(second), 0.75);
+    await det.page.waitForTimeout(250);
+  }
+  await Promise.all(tabs.map((t) => t.sees('The detective wins')));
+  await det.page.waitForTimeout(2200);
+  await tabs[0].shot('reveal');
+  say('mixed', 'tagged with the keyboard; everybody sees the reveal');
+
+  await tabs[0].click('Next round');
+  const again = await roles(tabs);
+  assert.notEqual(again.det.name, det.name, 'the detective rotates');
+  await tabs[0].page.waitForTimeout(200);
+  say('mixed', `replayed with a new detective (${det.name} → ${again.det.name})`);
+}
+
+/** Four tabs of one browser: wrong guess, timeout, late joiner, lobby, scores. */
+async function tabRoom(chrome: Browser) {
+  const context = await chrome.newContext({ viewport: { width: 1280, height: 760 } });
+  const tabs: Tab[] = [];
+  for (const name of ['Ana', 'Ben', 'Cy', 'Dee']) tabs.push(new Tab(name, await context.newPage()));
+  const [host] = tabs;
+  const code = await host.create();
+  for (const t of tabs.slice(1, 3)) await t.join(code);
+  for (let i = 0; i < 10; i++) await host.click('Lower: Round length');
+  await host.sees('0:30');
+  await host.shot('lobby');
+  say('tabs', 'several tabs of one browser are separate players; host sets a 30 s round');
+  await host.click('Start the round');
+  const { det, under } = await roles(tabs.slice(0, 3));
+  await det.sees('5 wrong guesses left');
+  await det.crowded();
+
+  const mine = new Set(await Promise.all(under.map(async (t) => (await t.view()).me)));
+  const v = await det.view();
+  const me = v.entities.find((e) => e.id === v.me)!;
+  const npc = v.entities.filter((e) => e.id !== v.me && !mine.has(e.id)).sort((p, q) => Math.hypot(p.x - me.x, p.z - me.z) - Math.hypot(q.x - me.x, q.z - me.z))[0].id;
+  await det.walk((w) => w.entities.find((e) => e.id === npc)!, 1.4);
+  for (let i = 0; i < 6 && !(await det.has('4 wrong guesses left')); i++) {
+    await det.clickAt((await det.view()).entities.find((e) => e.id === npc)!.screen);
+    await det.page.waitForTimeout(400);
+  }
+  await det.sees('4 wrong guesses left', 1000);
+  say('tabs', 'tagging an NPC costs one guess');
+
+  await tabs[3].page.goto(`${url}/?room=${code}&debug=1`);
+  await tabs[3].page.getByLabel('Your nickname').fill('Dee');
+  await tabs[3].click(`Join room ${code}`);
+  await tabs[3].sees(/You’re watching/);
+  assert.equal((await tabs[3].view()).me, null);
+  say('tabs', 'a latecomer spectates');
+
+  await Promise.all(tabs.map((t) => t.sees('Undercover wins', 40_000)));
+  await host.sees(/2 of them were never found/);
+  say('tabs', 'the clock runs out and the undercover side wins');
+  await host.click('Back to lobby');
+  await host.sees('100 pts');
+  assert.equal(await host.page.locator('.players li').count(), 4);
+  say('tabs', 'back in the lobby with scores and the new player');
+}
+
+/** Three phones: layouts either way up, walking stick, two-finger input, tap to mark, pinch, app switching. */
+async function phoneRoom(chrome: Browser, safari: Browser) {
+  const tabs = await Promise.all([Tab.phone(chrome, 'Pia', 390, 760), Tab.phone(safari, 'Ivo', 844, 390), Tab.phone(chrome, 'Sol', 360, 640)]);
+  await tabs[0].page.goto(url);
+  await tabs[0].page.getByLabel('Your nickname').waitFor();
+  await tabs[0].tidy('home');
+  await tabs[0].shot('phone-home');
+  const code = await tabs[0].create();
+  await Promise.all(tabs.slice(1).map((t) => t.join(code)));
+  await tabs[0].sees('Start the round');
+  await Promise.all(tabs.map((t) => t.tidy('lobby')));
+  await Promise.all([tabs[0].shot('phone-lobby'), tabs[1].shot('phone-lobby-side')]);
+  say('phones', 'home and lobby fit upright and sideways screens');
+
+  await tabs[0].click('Start the round');
+  const { det, under } = await roles(tabs);
+  await Promise.all(under.map((t) => t.tidy('briefing')));
+  await det.sees('The case');
+  await Promise.all(tabs.map((t) => t.tidy('playing')));
+  await Promise.all(tabs.map((t) => t.shot(`phone-play-${t === det ? 'detective' : t.name}`)));
+  say('phones', 'nothing overlaps during play');
+
+  const [a, b] = under;
+  await runErrand(a);
+  await a.tidy('busy');
+  await a.shot('phone-errand');
+  say('phones', `${a.name} walked with the stick and did an errand with the button`);
+
+  // Two fingers: keep walking with one thumb while the other presses the button.
+  const start = await b.view();
+  const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
+  await b.fingers!.press(1, 90, b.page.viewportSize()!.height * 0.74);
+  await b.fingers!.move(1, 134, b.page.viewportSize()!.height * 0.74);
+  await b.page.waitForTimeout(500);
+  await b.act();
+  await b.page.waitForTimeout(300);
+  await b.fingers!.lift(1);
+  await b.page.waitForTimeout(300);
+  const [p, q] = [at(start.me!)(start), at(start.me!)(await b.view())];
+  assert.ok(Math.hypot(p.x - q.x, p.z - q.z) > 0.2, 'the stick keeps working with a second finger down');
+
+  await b.rested();
+  const goof = (await b.page.getByRole('button', { name: 'Goof' }).boundingBox())!;
+  await b.fingers!.tap(2, goof.x + goof.width / 2, goof.y + goof.height / 2);
+  await b.sees(/for cheek/, 3000);
+  await b.shot('phone-goof');
+  await b.page.waitForTimeout(1600);
+  say('phones', `${b.name} goofed off with the button`);
+
+  // Pinching out brings the square closer.
+  const { width: w, height: h } = b.page.viewportSize()!;
+  const before = (await b.view()).zoom;
+  await b.fingers!.press(3, w * 0.62, h * 0.45);
+  await b.fingers!.press(4, w * 0.72, h * 0.45);
+  for (let i = 1; i <= 5; i++) await b.fingers!.move(4, w * (0.72 + i * 0.03), h * 0.45);
+  await b.fingers!.lift(4);
+  await b.fingers!.lift(3);
+  assert.ok((await b.view()).zoom < before * 0.9, 'pinching zooms');
+  say('phones', `${b.name} used two fingers at once and pinched to zoom`);
+
+  // Leaving for another app and coming back.
+  await b.page.evaluate(async () => {
+    let state = 'hidden';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 3300));
+    state = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await b.page.waitForTimeout(600);
+  assert.equal((await b.view()).me, start.me);
+  await b.walk(() => ({ x: 0, z: 5 }), 1.5);
+  say('phones', `${b.name} switched apps and carried on as the same character`);
+
+  // A tap marks; only the button tags.
+  const prey = (await a.view()).me!;
+  await det.walk(at(prey), 1.5);
+  let marked = false;
+  for (let i = 0; i < 12 && !(await a.has('Cover blown')); i++) {
+    const v = await det.view();
+    await det.fingers!.tap(3, ...at(prey)(v).screen);
+    await det.page.waitForTimeout(150);
+    if ((await det.view()).target !== prey) {
+      await det.walk(at(prey), 0.9);
+      continue;
+    }
+    if (!marked) {
+      await det.sees('5 wrong guesses left').catch(() => {});
+      assert.ok(!(await a.has('Cover blown')), 'a tap alone does not tag');
+      await det.shot('phone-tag');
+    }
+    marked = true;
+    await det.act();
+    await det.page.waitForTimeout(400);
+  }
+  await a.sees('Cover blown', 2000);
+  assert.ok(marked);
+  say('phones', `${det.name} marked by tapping and tagged with the button`);
+
+  await a.click('Leave');
+  await a.click('Leave this round?');
+  await a.sees('Create a room');
+  await b.click('Leave');
+  await b.click('Leave this round?');
+  await det.sees('The detective wins');
+  await det.page.waitForTimeout(3500);
+  await det.tidy('reveal');
+  await det.shot('phone-reveal');
+  say('phones', 'the reveal fits');
+}
+
+const flags = ['--use-angle=default', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
+const [chrome, safari] = await Promise.all([chromium.launch({ channel: 'chrome', args: flags }), webkit.launch()]);
+let failed = false;
+try {
+  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari) };
+  const only = process.argv.slice(2);
+  const results = await Promise.allSettled(Object.entries(rooms).filter(([name]) => !only.length || only.includes(name)).map(([, run]) => run()));
+  for (const r of results) {
+    if (r.status === 'rejected') {
+      failed = true;
+      console.error(r.reason);
+    }
+  }
+  if (problems.length) {
+    failed = true;
+    console.error('Browser errors:\n' + problems.join('\n'));
+  }
+} finally {
+  await Promise.all([chrome.close(), safari.close()]);
+  await app.close();
+}
+console.log(failed ? 'FAILED' : 'All browser checks passed.');
+process.exit(failed ? 1 : 0);

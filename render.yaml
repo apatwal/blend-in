@@ -1,0 +1,15 @@
+# Render blueprint: one free web service that hosts both the page and the game server.
+# The address becomes https://<name>.onrender.com. The region cannot be changed later;
+# pick the one nearest your players: virginia, ohio, oregon, frankfurt or singapore.
+services:
+  - type: web
+    name: blend-in-game
+    runtime: node
+    plan: free
+    region: virginia
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

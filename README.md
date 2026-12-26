@@ -1,0 +1,163 @@
+# Blend In
+
+A multiplayer party game for the browser. One player is the detective. Everyone else hides in a town square full of identical NPCs, runs a few errands, and tries to look like nobody in particular.
+
+Friends join with a link, on a computer or a phone. There is nothing to install and no account to make.
+
+## Play on your own computer
+
+You need [Node.js](https://nodejs.org) 20.19 or newer (22 or 24 recommended).
+
+```sh
+npm install
+npm run build
+npm start
+```
+
+Open <http://localhost:3001>, create a room, and open the invite link in two more windows. A round needs 3 players. To try it with 2, start with `MIN_PLAYERS=2 npm start`.
+
+Every tab is a separate player. Put the windows side by side instead of stacking tabs, because browsers pause tabs you can't see and that player will stand still.
+
+People on the same Wi-Fi can join at `http://<your-computer's-IP>:3001`.
+
+### Working on the code
+
+```sh
+npm run dev
+```
+
+This starts the game server on port 3001 and the page on <http://localhost:5173>, both reloading as you edit.
+
+## Play with friends anywhere
+
+### Tonight, from your computer
+
+[Install cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) (on a Mac: `brew install cloudflared`), then with `npm start` running:
+
+```sh
+cloudflared tunnel --url http://localhost:3001
+```
+
+It prints a public `https://….trycloudflare.com` address. Open that address yourself, create a room there, and send the invite link. No account is needed. The game is online for as long as both commands keep running, and the address changes each time. Anyone who has the address can open the game.
+
+### Permanently, on one free server (recommended)
+
+The Node server also serves the page, so a single service is all you need. On [Render](https://render.com):
+
+1. Push this folder to a GitHub repository.
+2. In Render, choose **New → Blueprint** and pick the repository. `render.yaml` fills in everything.
+3. When it finishes, open the `https://….onrender.com` address and share invite links from there.
+
+To set it up by hand instead, create a **Web Service** with build command `npm ci --include=dev && npm run build`, start command `npm start`, and health check path `/healthz`.
+
+Set `region` in `render.yaml` to the one closest to your group before the first deploy. After that, every push to GitHub updates the game, which ends any round in progress.
+
+What to expect from the free plan:
+
+- It goes to sleep after 15 minutes without traffic and takes about a minute to wake up.
+- It includes 5 GB of outbound data a month. A round uses about 28 MB per player per hour, so that is roughly 180 player-hours. Without a payment method on file, Render pauses the service when the allowance runs out. With one, it bills for the extra.
+
+Any host that runs Node or Docker and allows WebSockets works the same way:
+
+```sh
+docker build -t blend-in .
+docker run -p 3001:3001 blend-in
+```
+
+### Page and server on separate hosts
+
+Use this if you want the page on a static host such as Cloudflare Pages, Netlify or Vercel. Those hosts can't run the game server itself.
+
+| | Game server | Page |
+|---|---|---|
+| Host | Render, Fly.io, a VPS… | Any static host |
+| Build | `npm ci --include=dev && npm run build:server` | `npm ci --include=dev && npm run build:client` |
+| Run / publish | `npm start` | the folder `dist/client` |
+| Environment | `CLIENT_ORIGIN=https://your-page.example` | `VITE_SERVER_URL=https://your-server.example` |
+
+`VITE_SERVER_URL` is read while building, so rebuild the page after changing it. `CLIENT_ORIGIN` takes several addresses separated by commas.
+
+### Settings
+
+| Variable | Default | |
+|---|---|---|
+| `PORT` | `3001` | Port the server listens on. Most hosts set this for you. |
+| `CLIENT_ORIGIN` | none | Where the page lives, if not on this server. |
+| `MIN_PLAYERS` | `3` | Players needed to start. At least 2. |
+
+Rooms live in memory. Restarting the server ends every game in progress. Run a single instance, because rooms are not shared between copies.
+
+## How to play
+
+| On a computer | Undercover | Detective |
+|---|---|---|
+| Walk | `WASD` or arrow keys | `WASD` or arrow keys |
+| Act | `E` to sit, order, feed ducks… | Click a character, or `Space` to tag the marked one |
+| Also | `Space` to goof off | `Q` to switch between people nearby |
+| Zoom | Mouse wheel | Mouse wheel |
+
+| On a phone | Undercover | Detective |
+|---|---|---|
+| Walk | Drag anywhere on the left | Drag anywhere on the left |
+| Act | **Do it** | Tap a character to mark them, then **Tag** |
+| Also | **Goof** | **Next** to switch between people nearby |
+| Zoom | Pinch | Pinch |
+
+Phones work upright or sideways. Sideways shows more of the square.
+
+- The detective starts blindfolded for 8 seconds while everyone gets into character.
+- To tag somebody the detective has to be close. A wrong guess costs one attempt, and that NPC is marked as cleared.
+- **The detective wins** by catching everybody. **Undercover wins** when time runs out or the detective has no guesses left.
+- The next detective is whoever has done it least.
+
+**Goofing off.** Undercover players can jump about and pull a face for points, more if the detective is close. The detective hears it and gets a marker where it happened. The joker then has a couple of seconds of sprinting to get away and look ordinary again. NPCs never do this. Anyone who holds it in for about 45 seconds gets the giggles and does it anyway, for no points.
+
+**Too easy or too hard?** The host can change all of this in the lobby:
+
+| Setting | Range | Makes it easier for the detective |
+|---|---|---|
+| Giggles get you after | 15–90 s, or never | Shorter |
+| NPCs in the square | 40–60 | Fewer |
+| Wrong guesses allowed | 1–10 | More |
+| Round length | 1–10 min | Longer |
+
+| Points | |
+|---|---|
+| Undercover | 25 per errand, 50 for the full list, 100 for not being caught, 15 for goofing off (30 near the detective) |
+| Detective | 60 per catch, 100 for catching everyone, 10 per spare guess |
+
+**If someone drops out,** their character carries on by itself so nobody can tell. They get it back if they return within 30 seconds, and after that it stays on as a real NPC. If the detective is gone for 30 seconds, the round is called off with no points. Anyone who joins mid-round watches until the next one.
+
+## How it works
+
+```
+shared/   Rules both sides agree on: map, movement, collisions, NPC behaviour, message format
+server/   round.ts   the rules of one round, no networking
+          room.ts    players, lobby, reconnects, and what each client may know
+          app.ts     HTTP, Socket.IO and the 30 Hz loop
+client/   net.ts     connection and state
+          game/      three.js scene, characters, prediction, sound
+          ui/        React screens
+```
+
+The server decides everything: positions, collisions, objectives, tags, the clock and scores. Clients send only "this direction", "interact" and "goof off".
+
+**What network traffic gives away.** Every client gets the same snapshot, in which a character is an id, an activity, a facing and a position. Ids are shuffled every round, and the only person told which character is yours is you. Goofing off is a giveaway on purpose. A detective who modified their browser could keep following that character by its id until the round ends.
+
+**Why movement doesn't give you away.** NPCs steer by pressing the same virtual keys as players: eight directions, one speed, one "interact" button with the same range and timing.
+
+Your own character moves immediately and is corrected if the server disagrees. Everyone else is drawn 130 ms in the past so they glide between updates.
+
+## Tests
+
+```sh
+npm test            # rules, simulation, and real WebSocket clients against a real server
+npm run test:e2e    # plays the built game in Chrome, WebKit and on emulated phones (run `npm run build` first)
+npm run typecheck
+```
+
+The browser test needs Google Chrome and, once, `npx playwright install webkit`. Screenshots go to `test-results/`.
+
+## Credits
+
+All models, animations, music and sounds are original and generated in code. The typefaces are Bagel Fat One and Figtree, both under the SIL Open Font License.

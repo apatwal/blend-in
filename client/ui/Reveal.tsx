@@ -1,0 +1,87 @@
+import { POINTS } from '../../shared/constants';
+import type { EndReason, RevealPlayer } from '../../shared/protocol';
+import { actions } from '../net';
+import { useApp } from '../store';
+
+const HEADLINE: Record<EndReason, string> = {
+  'all-caught': 'The detective wins',
+  time: 'Undercover wins',
+  'no-guesses': 'Undercover wins',
+  'detective-left': 'Round called off',
+  'undercover-left': 'Round called off',
+};
+
+function story(reason: EndReason, detective: string, left: number): string {
+  switch (reason) {
+    case 'all-caught': return `${detective} found every last one of them.`;
+    case 'time': return left === 1 ? 'Time’s up, and one of them was never found.' : `Time’s up, and ${left} of them were never found.`;
+    case 'no-guesses': return `${detective} ran out of guesses. The town would like an apology.`;
+    case 'detective-left': return 'The detective left. No points this time.';
+    case 'undercover-left': return 'Everyone undercover left. No points this time.';
+  }
+}
+
+const fate = (p: RevealPlayer) => {
+  if (p.fate === 'detective') return 'Detective';
+  if (p.fate === 'left') return 'Left early';
+  const errands = `${p.objectivesDone}/${p.objectivesTotal} errands${p.goofs ? ` · ${p.goofs} goof${p.goofs > 1 ? 's' : ''}` : ''}`;
+  return p.fate === 'caught' ? `Caught after ${Math.round(p.caughtAt!)}s · ${errands}` : `Got away with it · ${errands}`;
+};
+
+export function RevealPanel() {
+  const room = useApp((s) => s.room!);
+  const reveal = useApp((s) => s.reveal);
+  const me = useApp((s) => s.seat?.playerId);
+  const spotlight = useApp((s) => s.spotlight);
+  if (!reveal) return null;
+  const host = room.players.find((p) => p.id === room.hostId);
+  const isHost = room.hostId === me;
+  const detective = reveal.players.find((p) => p.role === 'detective')!;
+  const survivors = reveal.players.filter((p) => p.fate === 'survived').length;
+  const ranked = [...room.players].sort((a, b) => b.score - a.score);
+  const short = room.players.filter((p) => p.connected).length < room.minPlayers;
+  const fullCircle = room.players.every((p) => p.detectiveCount > 0) && new Set(room.players.map((p) => p.detectiveCount)).size === 1;
+
+  return (
+    <section className="reveal">
+      <div className={`sign ${reveal.outcome}`}>
+        <h1>{HEADLINE[reveal.reason]}</h1>
+        <p className="story">{story(reveal.reason, detective.name, survivors)}</p>
+        <ol className="results">
+          {reveal.players.map((p) => (
+            <li key={p.id} className={`${p.fate} ${spotlight === p.id ? 'lit' : ''}`}>
+              <div>
+                <b>{p.name}{p.id === me && <i> (you)</i>}</b>
+                <small>{fate(p)}</small>
+                {p.award && <em><strong>{p.award.title}.</strong> {p.award.detail}</em>}
+              </div>
+              <span>+{p.points}</span>
+            </li>
+          ))}
+        </ol>
+        <h2>Scoreboard</h2>
+        <ol className={`scores ${ranked.length > 5 ? 'many' : ''}`}>
+          {ranked.map((p, i) => (
+            <li key={p.id} className={i === 0 && p.score > 0 ? 'top' : ''}>
+              <span>{p.name}</span>
+              <b>{p.score}</b>
+            </li>
+          ))}
+        </ol>
+        {fullCircle && <p className="note">Everyone has been the detective {ranked[0].detectiveCount === 1 ? 'once' : `${ranked[0].detectiveCount} times`}. A fine moment to crown {ranked[0].name}.</p>}
+        {isHost ? (
+          <div className="row">
+            <button className="btn big" onClick={() => void actions.start()} disabled={short}>{short ? `Need ${room.minPlayers} players` : 'Next round'}</button>
+            <button className="btn plain" onClick={() => actions.toLobby()}>Back to lobby</button>
+          </div>
+        ) : (
+          <p className="note">Waiting for {host?.name ?? 'the host'} to start the next round.</p>
+        )}
+        <details>
+          <summary>How points work</summary>
+          <p>Undercover: {POINTS.objective} per errand, {POINTS.allObjectives} for the full list, {POINTS.survived} for not being caught, {POINTS.goof} for goofing off or {POINTS.goofClose} right by the detective. Detective: {POINTS.catch} per catch, {POINTS.cleanSweep} for catching everyone, {POINTS.spareGuess} for each guess to spare.</p>
+        </details>
+      </div>
+    </section>
+  );
+}

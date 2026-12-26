@@ -1,0 +1,338 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { Socket } from 'socket.io';
+import {
+  DEFAULT_SETTINGS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY,
+  type SettingLimits, type Settings,
+} from '../shared/constants';
+import { Press } from '../shared/protocol';
+import type {
+  ClientToServer, GameEvent, Phase, PrivateRole, PublicPlayer, Result, Reveal, RoomState, Seat, ServerToClient,
+} from '../shared/protocol';
+import { Round } from './round';
+
+export type GameSocket = Socket<ClientToServer, ServerToClient>;
+
+export interface RoomOptions {
+  minPlayers: number;
+  limits: SettingLimits;
+  countdown?: number;
+  /** Seconds a player may be disconnected mid-round before their character is given up. */
+  roundGrace: number;
+  /** Seconds a disconnected player keeps their place in the lobby. */
+  lobbyGrace: number;
+}
+export const DEFAULT_OPTIONS: RoomOptions = { minPlayers: MIN_PLAYERS, limits: SETTING_LIMITS, roundGrace: 30, lobbyGrace: 60 };
+
+interface Player {
+  id: string;
+  token: string;
+  name: string;
+  socket: GameSocket | null;
+  ready: boolean;
+  score: number;
+  detectiveCount: number;
+  /** Seconds since the connection dropped. */
+  away: number;
+}
+
+export function cleanName(raw: unknown): string {
+  return String(raw ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
+}
+
+export class Room {
+  readonly players: Player[] = [];
+  settings: Settings;
+  /** Seconds with nobody connected. */
+  empty = 0;
+  private hostId = '';
+  private round: Round | null = null;
+  private roundNumber = 0;
+  private lastReveal: Reveal | null = null;
+
+  constructor(readonly code: string, private readonly options: RoomOptions) {
+    this.settings = { ...DEFAULT_SETTINGS };
+    this.updateSettings(DEFAULT_SETTINGS);
+  }
+
+  get phase(): Phase {
+    return this.round ? this.round.phase : 'lobby';
+  }
+
+  // ---- Joining, leaving, reconnecting ----
+
+  join(socket: GameSocket, rawName: unknown): Result<Seat> {
+    const base = cleanName(rawName);
+    if (!base) return { ok: false, error: 'Pick a nickname first.' };
+    if (this.players.length >= MAX_PLAYERS) return { ok: false, error: `That room is full (${MAX_PLAYERS} players).` };
+    let name = base;
+    for (let n = 2; this.players.some((p) => p.name.toLowerCase() === name.toLowerCase()); n++) {
+      name = `${base.slice(0, NAME_MAX - 1 - String(n).length)} ${n}`;
+    }
+    const player: Player = {
+      id: randomUUID().slice(0, 8), token: randomBytes(18).toString('base64url'), name,
+      socket: null, ready: false, score: 0, detectiveCount: 0, away: 0,
+    };
+    this.players.push(player);
+    if (!this.hostId) this.hostId = player.id;
+    this.attach(player, socket);
+    return { ok: true, code: this.code, token: player.token, playerId: player.id };
+  }
+
+  resume(socket: GameSocket, token: unknown, takeover: boolean): Result<Seat> {
+    const player = this.players.find((p) => p.token === token);
+    if (!player) return { ok: false, error: 'Your seat in that room has expired.' };
+    if (player.socket && player.socket !== socket) {
+      if (!takeover) return { ok: false, error: 'You are already in that room in another tab.' };
+      const old = player.socket;
+      player.socket = null;
+      old.data.room = null;
+      old.emit('closed', 'You joined from another tab.');
+    }
+    this.attach(player, socket);
+    this.round?.takeControl(player.id);
+    return { ok: true, code: this.code, token: player.token, playerId: player.id };
+  }
+
+  private attach(player: Player, socket: GameSocket) {
+    player.socket = socket;
+    player.away = 0;
+    socket.data.room = this;
+    socket.data.playerId = player.id;
+    this.empty = 0;
+    if (!this.players.find((p) => p.id === this.hostId)?.socket) this.hostId = player.id;
+    // The state goes out after the join acknowledgement so the client knows who it is first.
+    queueMicrotask(() => {
+      if (player.socket !== socket) return;
+      this.sendRole(player);
+      if (this.lastReveal) socket.emit('reveal', this.lastReveal);
+      this.broadcast();
+    });
+  }
+
+  disconnect(playerId: string, socket: GameSocket) {
+    const player = this.players.find((p) => p.id === playerId);
+    if (!player || player.socket !== socket) return;
+    player.socket = null;
+    player.away = 0;
+    player.ready = false;
+    this.round?.autopilot(player.id);
+    if (this.round && this.round.phase !== 'reveal' && this.round.detective.playerId === player.id) {
+      this.event({ type: 'notice', text: `The detective lost connection. Waiting up to ${this.options.roundGrace} seconds.` });
+    }
+    this.migrateHost();
+    this.broadcast();
+  }
+
+  leave(playerId: string) {
+    const i = this.players.findIndex((p) => p.id === playerId);
+    if (i < 0) return;
+    const [player] = this.players.splice(i, 1);
+    if (player.socket) player.socket.data.room = null;
+    this.names.set(player.id, player.name);
+    this.dropFromRound(player);
+    this.migrateHost();
+    this.broadcast();
+  }
+
+  kick(byId: string, playerId: string) {
+    if (byId !== this.hostId || playerId === byId) return;
+    this.players.find((p) => p.id === playerId)?.socket?.emit('closed', 'The host removed you from the room.');
+    this.leave(playerId);
+  }
+
+  private readonly names = new Map<string, string>();
+
+  private dropFromRound(player: Player) {
+    const round = this.round;
+    const part = round?.parts.get(player.id);
+    if (!round || !part || part.left || part.caughtAt !== null || round.phase === 'reveal') return;
+    round.abandon(player.id);
+    this.event({ type: 'notice', text: part.detective ? 'The detective left the round.' : `${player.name} left. Their character is now a genuine NPC.` });
+    this.settleRound();
+  }
+
+  private migrateHost() {
+    if (this.players.find((p) => p.id === this.hostId)?.socket) return;
+    const next = this.players.find((p) => p.socket) ?? this.players[0];
+    if (next) this.hostId = next.id;
+  }
+
+  // ---- Lobby ----
+
+  setReady(playerId: string, ready: boolean) {
+    const p = this.players.find((x) => x.id === playerId);
+    if (!p || (this.phase !== 'lobby' && this.phase !== 'reveal')) return;
+    p.ready = ready;
+    this.broadcast();
+  }
+
+  setSettings(playerId: string, patch: Partial<Settings>) {
+    if (playerId !== this.hostId || (this.phase !== 'lobby' && this.phase !== 'reveal')) return;
+    this.updateSettings(patch);
+    this.broadcast();
+  }
+
+  private updateSettings(patch: Partial<Settings>) {
+    for (const key of ['duration', 'npcCount', 'guesses', 'giggles'] as const) {
+      const v: unknown = patch?.[key];
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      const { min, max, step } = this.options.limits[key];
+      this.settings[key] = Math.max(min, Math.min(max, min + Math.round((v - min) / step) * step));
+    }
+  }
+
+  start(playerId: string): Result {
+    if (playerId !== this.hostId) return { ok: false, error: 'Only the host can start.' };
+    if (this.phase !== 'lobby' && this.phase !== 'reveal') return { ok: false, error: 'A round is already running.' };
+    const here = this.players.filter((p) => p.socket);
+    if (here.length < this.options.minPlayers) return { ok: false, error: `You need at least ${this.options.minPlayers} players.` };
+    // Between rounds the host simply carries on; readying up is for the lobby.
+    const waiting = here.filter((p) => !p.ready && p.id !== this.hostId);
+    if (this.phase === 'lobby' && waiting.length) return { ok: false, error: `Waiting for ${waiting.map((p) => p.name).join(', ')}.` };
+
+    // Whoever has been detective least goes next; ties are drawn at random.
+    const fewest = Math.min(...here.map((p) => p.detectiveCount));
+    const candidates = here.filter((p) => p.detectiveCount === fewest);
+    const detective = candidates[Math.floor(Math.random() * candidates.length)];
+    detective.detectiveCount++;
+
+    const round = new Round(++this.roundNumber, this.settings, detective.id, here.filter((p) => p !== detective).map((p) => p.id), this.options.countdown);
+    round.onObjective = (id, index) => this.players.find((p) => p.id === id)?.socket?.emit('objective', index);
+    round.onGoof = (id, x, z, points) => {
+      this.event({ type: 'goof', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
+      this.players.find((p) => p.id === id)?.socket?.emit('goofed', points);
+    };
+    this.round = round;
+    this.lastReveal = null;
+    for (const p of this.players) {
+      p.ready = false;
+      p.socket?.emit('reveal', null);
+      this.sendRole(p);
+    }
+    this.broadcast();
+    return { ok: true };
+  }
+
+  toLobby(playerId: string) {
+    if (playerId !== this.hostId || this.phase !== 'reveal') return;
+    this.round = null;
+    this.lastReveal = null;
+    for (const p of this.players) {
+      p.socket?.emit('reveal', null);
+      this.sendRole(p);
+    }
+    this.broadcast();
+  }
+
+  // ---- Play ----
+
+  input(playerId: string, seq: unknown, dir: unknown, press: unknown) {
+    if (!Number.isSafeInteger(seq) || !Number.isInteger(dir) || (dir as number) < 0 || (dir as number) > 8) return;
+    this.round?.input(playerId, seq as number, dir as number, press === Press.Interact || press === Press.Goof ? press : Press.None);
+  }
+
+  tag(playerId: string, entity: number): Result {
+    if (!this.round) return { ok: false, error: 'The round is not running.' };
+    const r = this.round.tag(playerId, entity);
+    if ('error' in r) return { ok: false, error: r.error };
+    if (r.caught) {
+      const victim = this.players.find((p) => p.id === r.caught!.playerId);
+      this.event({ type: 'tag', entity, hit: true, by: playerId, name: victim?.name ?? 'someone' });
+      if (victim) this.sendRole(victim);
+    } else {
+      this.event({ type: 'tag', entity, hit: false, by: playerId });
+    }
+    this.settleRound();
+    this.broadcast();
+    return { ok: true };
+  }
+
+  /** Publishes the results once the round has ended. */
+  private settleRound() {
+    const round = this.round;
+    if (!round?.result || this.lastReveal) return;
+    this.lastReveal = round.reveal((id) => this.players.find((p) => p.id === id)?.name ?? this.names.get(id) ?? 'Someone');
+    for (const r of this.lastReveal.players) {
+      const p = this.players.find((x) => x.id === r.id);
+      if (p) p.score += r.points;
+    }
+    for (const p of this.players) p.socket?.emit('reveal', this.lastReveal);
+  }
+
+  tick() {
+    const round = this.round;
+    if (!round) return;
+    const before = round.phase;
+    round.step();
+    if (round.phase !== before) {
+      this.settleRound();
+      this.broadcast();
+    }
+    if (round.tick % SNAPSHOT_EVERY) return;
+    const shared = round.snapshot();
+    const blind = round.phase === 'countdown' ? round.blindSnapshot() : null;
+    for (const p of this.players) {
+      if (!p.socket) continue;
+      const hidden = blind && round.detective.playerId === p.id;
+      p.socket.volatile.emit('snap', hidden ? blind : shared, round.self(p.id));
+    }
+  }
+
+  /** Housekeeping, once per second. */
+  everySecond() {
+    this.empty = this.players.some((p) => p.socket) ? 0 : this.empty + 1;
+    for (const p of [...this.players]) {
+      if (p.socket) continue;
+      p.away++;
+      const running = this.phase === 'countdown' || this.phase === 'playing';
+      if (running && p.away === this.options.roundGrace) {
+        this.dropFromRound(p);
+        this.broadcast();
+      } else if (!running && p.away >= this.options.lobbyGrace) {
+        this.leave(p.id);
+      }
+    }
+  }
+
+  // ---- What clients get to know ----
+
+  private sendRole(player: Player) {
+    const part = this.round?.parts.get(player.id);
+    let role: PrivateRole = { role: 'spectator', entity: null, objectives: [] };
+    if (part && !part.left && part.caughtAt === null) {
+      role = { role: part.detective ? 'detective' : 'undercover', entity: part.entity, objectives: part.objectives };
+    } else if (part?.caughtAt != null) {
+      role.objectives = part.objectives;
+    }
+    player.socket?.emit('role', role);
+  }
+
+  private status(p: Player): PublicPlayer['status'] {
+    if (!this.round) return 'lobby';
+    const part = this.round.parts.get(p.id);
+    if (!part || part.left) return 'spectating';
+    if (part.detective) return 'detective';
+    return part.caughtAt === null ? 'undercover' : 'caught';
+  }
+
+  private broadcast() {
+    const state: RoomState = {
+      code: this.code,
+      phase: this.phase,
+      hostId: this.hostId,
+      settings: this.settings,
+      limits: this.options.limits,
+      minPlayers: this.options.minPlayers,
+      players: this.players.map((p) => ({
+        id: p.id, name: p.name, connected: !!p.socket, ready: p.ready, score: p.score,
+        detectiveCount: p.detectiveCount, status: this.status(p),
+      })),
+      round: this.round?.publicState() ?? null,
+    };
+    for (const p of this.players) p.socket?.emit('room', state);
+  }
+
+  private event(e: GameEvent) {
+    for (const p of this.players) p.socket?.emit('event', e);
+  }
+}
