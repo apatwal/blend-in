@@ -6,6 +6,10 @@ A multiplayer party game for the browser. One player is the detective, watching 
 
 Friends join with a link, on a computer or a phone, up to 11 in a room. There is nothing to install and no account to make. You can also play alone against the computer, on either side.
 
+| Undercover, in the crowd | The detective, from above |
+|---|---|
+| ![Street view of a town square full of people in the same orange coat and blue hat. One is marked "You", and the detective in a brown coat is walking past.](docs/undercover.jpg) | ![A museum seen from above without its roof. A guard stands on a floor vent next to somebody marked for tagging, and people behind walls show as grey figures.](docs/detective.jpg) |
+
 ## Play on your own computer
 
 You need [Node.js](https://nodejs.org) 20.19 or newer (22 or 24 recommended).
