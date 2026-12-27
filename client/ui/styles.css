@@ -182,7 +182,7 @@ kbd {
 .prompt small { font-weight: 500; font-size: 13.5px; color: var(--cream-dim); }
 .bar { height: 9px; border-radius: 9px; background: rgb(0 0 0 / .32); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--marigold); transform-origin: 0 50%; }
-.briefing { position: absolute; bottom: 140px; left: 50%; transform: translateX(-50%); padding: 20px 32px; text-align: center; width: max-content; max-width: 92vw; animation: rise .5s cubic-bezier(.2, 1.3, .4, 1); }
+.briefing { position: absolute; bottom: 156px; left: 50%; transform: translateX(-50%); padding: 20px 32px; text-align: center; width: max-content; max-width: 92vw; animation: rise .5s cubic-bezier(.2, 1.3, .4, 1); }
 .briefing h2 { font: 400 32px/1.15 var(--display); color: var(--marigold); }
 @keyframes rise { from { transform: translate(-50%, 24px); opacity: 0; } }
 @keyframes fade { to { opacity: 0; visibility: hidden; } }
@@ -301,6 +301,8 @@ summary { cursor: pointer; width: max-content; }
   .lobby .sign { gap: 14px; }
   .lobby .sign > .btn.big { position: sticky; bottom: 0; box-shadow: inset 0 -3px 0 rgb(0 0 0 / .18), 0 0 0 9px var(--green); }
   .lobby .practice { display: contents; }
+  .practice .row { gap: 8px; }
+  .practice .btn { padding-inline: 6px; min-width: 0; }
   .lobby .practice .row { position: sticky; bottom: 0; background: var(--green); box-shadow: 0 0 0 9px var(--green); }
   .roomcode > button:first-of-type { font-size: 32px; letter-spacing: .06em; }
   .players { max-height: none; }
@@ -341,7 +343,7 @@ summary { cursor: pointer; width: max-content; }
   .hud .timer { left: var(--l); transform: none; text-align: left; }
   .hud .left { top: calc(var(--t) + 72px); }
   .action { bottom: calc(var(--b) + 164px); text-align: center; }
-  .briefing { bottom: calc(var(--b) + 238px); width: calc(100vw - 32px); }
+  .briefing { bottom: calc(var(--b) + 252px); width: calc(100vw - 32px); }
   .toasts { top: 42%; width: 92vw; }
   main:has(.reveal) ~ .toasts { top: calc(var(--t) + 52px); }
   .reveal { inset: 44% 0 0; width: 100%; padding: 0 10px var(--b); }
@@ -353,7 +355,7 @@ summary { cursor: pointer; width: max-content; }
   .home > *, .lobby { max-width: 460px; }
   .logo { font-size: 60px; }
   .action { bottom: var(--b); max-width: calc(100vw - 400px); text-align: center; }
-  .briefing { bottom: calc(var(--b) + 58px); }
+  .briefing { bottom: calc(var(--b) + 88px); }
   .toasts { top: calc(var(--t) + 66px); }
   .reveal { width: 50%; padding: calc(var(--t) + 44px) var(--r) var(--b) 0; }
 }

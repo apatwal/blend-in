@@ -2,7 +2,7 @@
 import { io, type Socket } from 'socket.io-client';
 import { afterEach, beforeEach, expect } from 'vitest';
 import { SETTING_LIMITS } from '../shared/constants';
-import type { ClientToServer, GameEvent, PrivateRole, Result, Reveal, RoomState, Seat, ServerToClient } from '../shared/protocol';
+import type { ClientToServer, GameEvent, PracticeRole, PrivateRole, Result, Reveal, RoomState, Seat, ServerToClient } from '../shared/protocol';
 import { decodeSnapshot, type Snapshot } from '../shared/snapshot';
 import { dirOf } from '../shared/sim';
 import { worldOf } from '../shared/maps';
@@ -45,7 +45,7 @@ export class Client {
   join = async (code: string) => this.keep(await this.sock.emitWithAck('join', { name: this.name, code }));
   resume = async (seat: Seat, takeover = true) => this.keep(await this.sock.emitWithAck('resume', { ...seat, takeover }));
   start = () => this.sock.emitWithAck('start');
-  practice = (as: 'detective' | 'undercover') => this.sock.emitWithAck('practice', as);
+  practice = (as: PracticeRole) => this.sock.emitWithAck('practice', as);
   at(entity: number) { return this.snap!.entities.find((e) => e.id === entity); }
 
   /** Walks to a character with ordinary inputs, one per tick, and tags it. */

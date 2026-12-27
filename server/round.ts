@@ -1,14 +1,15 @@
 import {
-  CAMP_RANGE, COMPUTER_GOOF_EVERY, COUNTDOWN_SECONDS, DETECTIVE_SPEED, ERRAND_CALM, DOOR_RANGE, DT, GOOF_CLOSE, GOOF_COOLDOWN, GOOF_SECONDS, SPRINT_SECONDS, OBJECTIVES_PER_PLAYER, OUTFIT_COUNT, POINTS,
+  CAMP_RANGE, COMPUTER_ERRAND_EVERY, COMPUTER_GOOF_EVERY, COUNTDOWN_SECONDS, DETECTIVE_SPEED, ERRAND_CALM, DOOR_RANGE, DT, GOOF_CLOSE, GOOF_COOLDOWN, GOOF_SECONDS, SPRINT_SECONDS, OBJECTIVES_PER_PLAYER, OUTFIT_COUNT, POINTS,
   TAG_COOLDOWN, TAG_LENIENCY, TAG_RANGE, TOW_SECONDS, type Settings,
 } from '../shared/constants';
 import { Act } from '../shared/map';
 import { worldOf, type MapId } from '../shared/maps';
-import { Press, RUN, type EndReason, type Escape, type Objective, type Prisoner, type PublicRound, type Reveal, type RevealPlayer, type RoundOutcome, type SelfState } from '../shared/protocol';
+import { Press, RUN, type EndReason, type Escape, type Objective, type Prisoner, type PublicPlayer, type PublicRound, type Reveal, type RevealPlayer, type RoundOutcome, type SelfState } from '../shared/protocol';
 import { makeBody, visibleAct } from '../shared/sim';
 import { encodeSnapshot, type EntityState } from '../shared/snapshot';
 import { Brain, Town } from '../shared/town';
 import type { World } from '../shared/world';
+import { Sleuth } from './sleuth';
 
 interface Command {
   seq: number;
@@ -52,12 +53,16 @@ export interface Part {
   rescues: number;
   /** Not connected at the moment. */
   away: boolean;
-  /** Played by the server. Walks like the crowd, but gives itself away now and then like a person. */
+  /** Played by the server. Undercover, it walks like the crowd, but does errands, goofs off and helps friends like a person. */
   computer: boolean;
+  /** Seconds until a computer player thinks of whoever is in jail. */
+  conscience: number;
   /** Who is leading them to jail. */
   captor: Part | null;
 
   // Detectives only.
+  /** The mind of one played by the server. */
+  sleuth: Sleuth | null;
   /** Seconds until they can tag again. */
   cooldown: number;
   catches: number;
@@ -103,6 +108,8 @@ export class Round {
 
   /** Called when prisoners are locked up or get away. `rescuer` is only for telling them privately. */
   onCustody: (e: { type: 'jailed' | 'escape'; how: Escape | null; players: string[]; rescuer: string | null; points: number; x: number; z: number }) => void = () => {};
+  /** Called for every accusation. */
+  onTag: (e: { by: string; entity: number; caught: Part | null }) => void = () => {};
   private phaseTicks: number;
   private readonly roundTicks: number;
   private readonly giggles: number;
@@ -142,8 +149,8 @@ export class Round {
       queue: [], debt: 0, silent: 0, lastDir: 0, lastRun: false, ack: 0, idleTicks: 0, closest: Infinity,
       // Staggered, so the first wave does not all crack up together.
       giggle: this.giggles * (0.6 + Math.random() * 0.5), rest: 0, goofs: 0, bonus: 0,
-      custody: null, slip: 0, timesCaught: 0, rescues: 0, away: false, computer: false, captor: null,
-      cooldown: 0, catches: 0, wrongGuesses: 0, trail: [],
+      custody: null, slip: 0, timesCaught: 0, rescues: 0, away: false, computer: false, conscience: 0, captor: null,
+      sleuth: null, cooldown: 0, catches: 0, wrongGuesses: 0, trail: [],
     };
     this.town.brains[entity] = null;
     this.parts.set(playerId, part);
@@ -227,6 +234,7 @@ export class Round {
       // Somebody who has lost their connection is led away like anybody else.
       this.town.brains[entity] = null;
       if (!this.remaining.length) this.finish('detective', 'all-caught');
+      this.onTag({ by: playerId, entity, caught });
       return { hit: true, caught };
     }
     this.guessesLeft--;
@@ -235,13 +243,55 @@ export class Round {
     this.town.free(entity);
     body.daze = 2.2;
     if (this.guessesLeft <= 0) this.finish('undercover', 'no-guesses');
+    this.onTag({ by: playerId, entity, caught: null });
     return { hit: false, caught: null };
   }
 
   /** Hands a character to the server for the whole round. */
   computerise(playerId: string) {
-    this.autopilot(playerId);
-    this.parts.get(playerId)!.computer = true;
+    const part = this.parts.get(playerId)!;
+    part.computer = true;
+    if (part.detective) part.sleuth = new Sleuth(this.world);
+    else this.autopilot(playerId);
+    this.town.onDone = (entity, kind) => {
+      const by = this.undercover.find((p) => p.computer && p.entity === entity);
+      if (by && this.phase === 'playing') this.complete(by, kind);
+    };
+  }
+
+  /** Lets a computer detective do what it would with a mouse and a keyboard. */
+  private direct(part: Part, sleuth: Sleuth) {
+    const { bodies, gone } = this.town;
+    const { dir, run, tag } = sleuth.think({
+      me: bodies[part.entity],
+      people: () => {
+        const known = new Set([...this.detectives, ...this.prisoners].map((p) => p.entity).concat(this.cleared));
+        return bodies.flatMap((b, id) => (gone.has(id) || known.has(id) ? [] : [{ id, x: b.x, z: b.z, act: visibleAct(this.world, b) }]));
+      },
+      towing: this.prisoners.some((p) => p.custody === 'tow' && p.captor === part),
+      held: this.prisoners.some((p) => p.custody === 'jail'),
+      ready: part.cooldown <= 0,
+      guessesLeft: this.guessesLeft,
+    });
+    this.town.drive(part.entity, dir, false, run);
+    if (tag !== null) this.tag(part.playerId, tag);
+  }
+  private alert(x: number, z: number) {
+    for (const d of this.onDuty) d.sleuth?.hear(x, z);
+  }
+
+  /** What computer players have in mind: their errands, and letting their friends out once it occurs to them. */
+  private stepConscience(part: Part) {
+    const brain = this.town.brains[part.entity];
+    if (!brain) return;
+    if (!brain.wish && Math.random() < DT / COMPUTER_ERRAND_EVERY) brain.wish = part.objectives.find((o) => !o.done)?.kind ?? null;
+    if (!this.prisoners.some((p) => p.custody === 'jail')) {
+      if (brain.wish === this.world.jail.kind) brain.wish = null;
+      part.conscience = 6 + Math.random() * 14;
+    } else if ((part.conscience -= DT) <= 0) {
+      brain.wish = this.world.jail.kind;
+      part.conscience = 15 + Math.random() * 15;
+    }
   }
 
   /** Connection lost: the character carries on by itself so that nobody can tell. */
@@ -300,7 +350,14 @@ export class Round {
     for (const d of this.detectives) d.cooldown = Math.max(0, d.cooldown - DT);
 
     for (const part of this.parts.values()) {
-      if (part.computer && part.caughtAt === null && this.phase === 'playing') this.tickle(part, Math.random() < DT / COMPUTER_GOOF_EVERY);
+      if (part.sleuth) {
+        if (this.phase === 'playing') this.direct(part, part.sleuth);
+        continue;
+      }
+      if (part.computer && part.caughtAt === null && this.phase === 'playing') {
+        this.tickle(part, Math.random() < DT / COMPUTER_GOOF_EVERY);
+        this.stepConscience(part);
+      }
       if (part.left || (part.caughtAt !== null && part.custody !== 'jail') || town.brains[part.entity]) continue;
       // The detective waits, blindfolded, while the others get into character.
       if (part.detective && this.phase === 'countdown') {
@@ -371,6 +428,7 @@ export class Round {
     const points = forced ? 0 : this.distanceToDetective(b) < GOOF_CLOSE ? POINTS.goofClose : POINTS.goof;
     if (!forced) part.goofs++;
     part.bonus += points;
+    this.alert(b.x, b.z);
     this.onGoof(part.playerId, b.x, b.z, points);
   }
 
@@ -480,6 +538,7 @@ export class Round {
       rescuer.bonus += points;
     }
     const at = this.town.bodies[list[0].entity];
+    this.alert(at.x, at.z);
     this.onCustody({ type: 'escape', how, players: list.map((p) => p.playerId), rescuer: rescuer?.playerId ?? null, points, x: at.x, z: at.z });
   }
 
@@ -543,11 +602,19 @@ export class Round {
       b.stamina, b.winded ? 1 : 0, camp];
   }
 
+  /** What everybody may know about how somebody is doing. */
+  statusOf(part: Part): PublicPlayer['status'] {
+    if (part.left) return 'spectating';
+    if (part.detective) return 'detective';
+    return part.custody === null ? 'undercover' : part.custody === 'tow' ? 'towed' : 'jailed';
+  }
+
   publicState(nameOf: (id: string) => string = String): PublicRound {
     const prisoners: Prisoner[] = this.prisoners.map((p) => ({ entity: p.entity, name: nameOf(p.playerId), jailed: p.custody === 'jail' }));
     return {
       number: this.number,
       practice: this.practice,
+      computers: [...this.parts.values()].filter((p) => p.computer).map((p) => ({ id: p.playerId, name: nameOf(p.playerId), status: this.statusOf(p) })),
       map: this.map,
       prisoners,
       outfit: this.outfit,

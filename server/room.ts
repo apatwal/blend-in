@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Socket } from 'socket.io';
 import {
-  COMPUTER_HIDERS, DEFAULT_SETTINGS, detectivesFor, HEADINGS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY, SWITCHES,
+  COMPUTER_FRIENDS, COMPUTER_HIDERS, DEFAULT_SETTINGS, detectivesFor, HEADINGS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY, SWITCHES,
   type SettingLimits, type Settings,
 } from '../shared/constants';
 import { WORLDS } from '../shared/maps';
@@ -35,6 +35,9 @@ interface Player {
   /** Seconds since the connection dropped. */
   away: number;
 }
+
+const HIDERS = ['Beep', 'Boop', 'Bop'];
+const DETECTIVES = ['Inspector Clank', 'Sergeant Sprocket', 'Constable Cog', 'Officer Bolt'];
 
 export function cleanName(raw: unknown): string {
   return String(raw ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
@@ -192,31 +195,54 @@ export class Room {
     if (playerId !== this.hostId) return { ok: false, error: 'Only the host can start.' };
     if (this.phase !== 'lobby' && this.phase !== 'reveal') return { ok: false, error: 'A round is already running.' };
     const here = this.players.filter((p) => p.socket);
-    if (here.length < this.options.minPlayers) return { ok: false, error: `You need at least ${this.options.minPlayers} players.` };
+    if (here.length < this.minPlayers) return { ok: false, error: `You need at least ${this.minPlayers} players.` };
     // Between rounds the host simply carries on; readying up is for the lobby.
     const waiting = here.filter((p) => !p.ready && p.id !== this.hostId);
     if (this.phase === 'lobby' && waiting.length) return { ok: false, error: `Waiting for ${waiting.map((p) => p.name).join(', ')}.` };
+
+    if (this.settings.computer) {
+      this.begin(this.arrange(this.hire('detective', DETECTIVES, this.settings.detectives), here.map((p) => p.id)));
+      return { ok: true };
+    }
 
     // Whoever has been detective least goes next; ties are drawn at random.
     const queue = here.map((p) => ({ p, order: p.detectiveCount + Math.random() * 0.9 })).sort((a, b) => a.order - b.order);
     const detectives = queue.slice(0, detectivesFor(this.settings.detectives, here.length)).map((q) => q.p);
     for (const d of detectives) d.detectiveCount++;
 
-    this.begin(new Round(++this.roundNumber, this.settings, detectives.map((p) => p.id), here.filter((p) => !detectives.includes(p)).map((p) => p.id), this.options.countdown));
+    this.begin(this.arrange(detectives.map((p) => p.id), here.filter((p) => !detectives.includes(p)).map((p) => p.id)));
     return { ok: true };
   }
 
-  /** A round for one. Detectives get computer players to look for; undercover, nobody is looking. */
+  /** A round for one, with the computer as everybody else, or with nobody else at all. */
   practice(playerId: string, as: PracticeRole): Result {
     if (playerId !== this.hostId) return { ok: false, error: 'Only the host can start.' };
     if (this.phase !== 'lobby' && this.phase !== 'reveal') return { ok: false, error: 'A round is already running.' };
     if (this.players.filter((p) => p.socket).length > 1) return { ok: false, error: 'You’re not alone any more. Play a real round!' };
-    const computers = as === 'detective' ? Array.from({ length: COMPUTER_HIDERS }, (_, i) => `computer-${i + 1}`) : [];
-    computers.forEach((id, i) => this.names.set(id, `Computer ${i + 1}`));
-    const round = new Round(++this.roundNumber, this.settings, as === 'detective' ? [playerId] : [], as === 'detective' ? computers : [playerId], this.options.countdown, true);
-    for (const id of computers) round.computerise(id);
-    this.begin(round);
+    if (as === 'detective') this.begin(this.arrange([playerId], this.hire('hider', HIDERS, COMPUTER_HIDERS), true));
+    else if (as === 'explore') this.begin(this.arrange([], [playerId], true));
+    // With friends about, being caught is not the end of it.
+    else this.begin(this.arrange(this.hire('detective', DETECTIVES, this.settings.detectives), [playerId, ...this.hire('hider', HIDERS, COMPUTER_FRIENDS)], true));
     return { ok: true };
+  }
+
+  /** Real people needed for a round. With the computer as the detective, two can hide together. */
+  private get minPlayers(): number {
+    return this.settings.computer ? Math.min(2, this.options.minPlayers) : this.options.minPlayers;
+  }
+
+  /** Makes up computer players, and returns their ids. */
+  private hire(job: string, names: string[], count: number): string[] {
+    return names.slice(0, count).map((name, i) => {
+      const id = `${job}-${i + 1}`;
+      this.names.set(id, name);
+      return id;
+    });
+  }
+  private arrange(detectives: string[], undercover: string[], practice = false): Round {
+    const round = new Round(++this.roundNumber, this.settings, detectives, undercover, this.options.countdown, practice);
+    for (const id of [...detectives, ...undercover]) if (!this.players.some((p) => p.id === id)) round.computerise(id);
+    return round;
   }
 
   private begin(round: Round) {
@@ -231,6 +257,12 @@ export class Room {
       // Who did the rescuing is between them and their conscience.
       else this.event({ type, names, how: how ?? 'slipped', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
       if (rescuer) this.players.find((p) => p.id === rescuer)?.socket?.emit('rescued', points);
+      this.stale = true;
+    };
+    round.onTag = ({ by, entity, caught }) => {
+      this.event(caught ? { type: 'tag', entity, hit: true, by, name: this.nameOf(caught.playerId) } : { type: 'tag', entity, hit: false, by });
+      const victim = caught && this.players.find((p) => p.id === caught.playerId);
+      if (victim) this.sendRole(victim);
       this.stale = true;
     };
     this.round = round;
@@ -265,13 +297,6 @@ export class Room {
     if (!this.round) return { ok: false, error: 'The round is not running.' };
     const r = this.round.tag(playerId, entity);
     if ('error' in r) return { ok: false, error: r.error };
-    if (r.caught) {
-      const victim = this.players.find((p) => p.id === r.caught!.playerId);
-      this.event({ type: 'tag', entity, hit: true, by: playerId, name: this.nameOf(r.caught.playerId) });
-      if (victim) this.sendRole(victim);
-    } else {
-      this.event({ type: 'tag', entity, hit: false, by: playerId });
-    }
     this.settleRound();
     this.broadcast();
     return { ok: true };
@@ -339,10 +364,7 @@ export class Room {
   private status(p: Player): PublicPlayer['status'] {
     if (!this.round) return 'lobby';
     const part = this.round.parts.get(p.id);
-    if (!part || part.left) return 'spectating';
-    if (part.detective) return 'detective';
-    if (part.custody) return part.custody === 'tow' ? 'towed' : 'jailed';
-    return 'undercover';
+    return part ? this.round.statusOf(part) : 'spectating';
   }
 
   private broadcast() {
@@ -352,7 +374,7 @@ export class Room {
       hostId: this.hostId,
       settings: this.settings,
       limits: this.options.limits,
-      minPlayers: this.options.minPlayers,
+      minPlayers: this.minPlayers,
       players: this.players.map((p) => ({
         id: p.id, name: p.name, connected: !!p.socket, ready: p.ready, score: p.score,
         detectiveCount: p.detectiveCount, status: this.status(p),

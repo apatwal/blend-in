@@ -102,7 +102,7 @@ export function createApp({ staticDir, corsOrigin, ...roomOptions }: AppOptions 
     });
     socket.on('practice', (as, cb) => {
       if (typeof cb !== 'function') return;
-      if (as !== 'detective' && as !== 'undercover') return cb({ ok: false, error: 'Pick a side first.' });
+      if (as !== 'detective' && as !== 'undercover' && as !== 'explore') return cb({ ok: false, error: 'Pick a side first.' });
       cb(room()?.practice(me(), as) ?? { ok: false, error: 'You are not in a room.' });
     });
     socket.on('toLobby', () => room()?.toLobby(me()));

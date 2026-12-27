@@ -14,7 +14,7 @@ npm run build
 npm start
 ```
 
-Open <http://localhost:3001> and create a room. To look around by yourself, pick **Be undercover** or **Be the detective** under *Try it on your own*. A real round needs 3 players: open the invite link in two more windows. To allow 2, start with `MIN_PLAYERS=2 npm start`.
+Open <http://localhost:3001> and create a room. To play by yourself, pick a side under *Play on your own*. A round with other people needs 3 players, or 2 with the computer as the detective: open the invite link in more windows. To allow 2 without it, start with `MIN_PLAYERS=2 npm start`.
 
 Every tab is a separate player. Put the windows side by side instead of stacking tabs, because browsers pause tabs you can't see and that player will stand still.
 
@@ -139,7 +139,15 @@ The host picks the map in the lobby.
 
 ### On your own
 
-When nobody else is in your room, you can start a round by yourself. As the detective you get three computer players to find: they walk like NPCs but goof off now and then, like people do. Undercover, nobody is after you, so it's a chance to learn the map. Points don't count.
+When nobody else is in your room, you can start a round by yourself. Points don't count.
+
+- **Undercover.** You and two computer friends hide from a computer detective. If you get caught, they may come and let you out.
+- **Detective.** You look for three computer players. They walk like NPCs, but run errands, goof off and free each other like people do.
+- **Explore.** Nobody is after you, so it's a chance to learn the map.
+
+The computer detective doesn't know who you are. It knows for sure when it sees somebody goof off within about 10 metres. Otherwise it gets the same marker as a person would, and has to guess who it was. It also notices people who stand around for more than 20 seconds or run without a break, because NPCs never do. Get out of its sight for a second, or mingle with a crowd, and it loses you. For a harder game, raise **Detectives** or **Wrong guesses**, or lower **Bots**.
+
+With friends, switch on **Computer detective** in the lobby and everybody can hide together.
 
 ### Settings
 
@@ -150,6 +158,7 @@ The host can change all of this in the lobby, and everything beyond the basics c
 | Round length | 1–10 min | Longer |
 | Bots | 10–100 | Fewer |
 | Detectives | 1–4, sharing the wrong guesses. At least one player always stays undercover | More |
+| Computer detective | On or off. Shown once somebody has joined you | |
 | Wrong guesses | 1–10 | More |
 | Giggles after | 15–90 s, or never | Shorter |
 | Errands calm giggles | On or off | Off |
@@ -170,6 +179,7 @@ The host can change all of this in the lobby, and everything beyond the basics c
 shared/   Rules both sides agree on: maps, movement, collisions, NPC behaviour, message format
           maps/      one file per map: walls, furniture and places to do things
 server/   round.ts   the rules of one round, no networking
+          sleuth.ts  the computer detective, which only knows what it could see and hear
           room.ts    players, lobby, reconnects, and what each client may know
           app.ts     HTTP, Socket.IO and the 30 Hz loop
 client/   net.ts     connection and state

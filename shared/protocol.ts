@@ -4,7 +4,8 @@ import type { MapId } from './maps';
 
 export type Phase = 'lobby' | 'countdown' | 'playing' | 'reveal';
 export type Role = 'detective' | 'undercover' | 'spectator';
-export type PracticeRole = Exclude<Role, 'spectator'>;
+/** What somebody on their own can start: hiding from the computer, looking for it, or just walking about. */
+export type PracticeRole = 'undercover' | 'detective' | 'explore';
 
 /** What everyone in the room may know about a player. Must never hint at who controls which character. */
 export interface PublicPlayer {
@@ -29,6 +30,8 @@ export interface PublicRound {
   number: number;
   /** Somebody trying the game out by themselves. Points do not count. */
   practice: boolean;
+  /** Everybody played by the computer. Which characters those are is not known, except for detectives. */
+  computers: { id: string; name: string; status: PublicPlayer['status'] }[];
   map: MapId;
   outfit: number;
   /** Detectives are always in plain sight, so their characters are no secret. */
@@ -138,7 +141,7 @@ export interface ClientToServer {
   ready: (ready: boolean) => void;
   settings: (s: Partial<Settings>) => void;
   start: (cb: (r: Result) => void) => void;
-  /** Starts a round for somebody who is alone in their room, in the role they want to try. */
+  /** Starts a round for somebody who is alone in their room, in the way they want to. */
   practice: (as: PracticeRole, cb: (r: Result) => void) => void;
   toLobby: () => void;
   kick: (playerId: string) => void;

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { COMPUTER_HIDERS, detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
+import { COMPUTER_FRIENDS, COMPUTER_HIDERS, detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
 import { MAP_IDS, WORLDS } from '../../shared/maps';
 import type { PracticeRole } from '../../shared/protocol';
 import { sound } from '../game/sound';
@@ -10,12 +10,13 @@ export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.max(0, 
 
 type Row =
   | { key: NumberSetting; label: string; show: (v: number) => string }
-  | { key: SwitchSetting; label: string; needs?: NumberSetting };
+  | { key: SwitchSetting; label: string; needs?: NumberSetting; groups?: boolean };
 const seconds = (off: string) => (v: number) => (v ? `${v}s` : off);
 const ROWS: Row[] = [
   { key: 'duration', label: 'Round length', show: clock },
   { key: 'npcCount', label: 'Bots', show: String },
   { key: 'detectives', label: 'Detectives', show: String },
+  { key: 'computer', label: 'Computer detective', groups: true },
   { key: 'guesses', label: 'Wrong guesses', show: String },
   { key: 'giggles', label: 'Giggles after', show: seconds('Never') },
   { key: 'calm', label: 'Errands calm giggles', needs: 'giggles' },
@@ -53,7 +54,8 @@ function SettingsList({ host }: { host: boolean }) {
               </div>
             );
           }
-          if (row.needs && !settings[row.needs]) return null;
+          // On your own, you say so when you start.
+          if ((row.needs && !settings[row.needs]) || (row.groups && here < 2)) return null;
           const on = settings[row.key];
           return (
             <div key={row.key}>
@@ -67,7 +69,7 @@ function SettingsList({ host }: { host: boolean }) {
           );
         })}
       </dl>
-      {settings.detectives > 1 && here > 1 && really < settings.detectives && (
+      {!settings.computer && settings.detectives > 1 && here > 1 && really < settings.detectives && (
         <p className="note">With {here} players there {really === 1 ? 'will be one detective' : `will be ${really} detectives`}, so somebody is left to look for.</p>
       )}
     </>
@@ -107,11 +109,12 @@ export function Practice({ missing }: { missing: number }) {
   };
   return (
     <div className="practice">
-      <h2>Try it on your own</h2>
-      <p className="note">The detective gets {COMPUTER_HIDERS} computer players to find. Undercover, nobody hunts you. Points don’t count. A real round needs {missing} more player{missing > 1 ? 's' : ''}.</p>
+      <h2>Play on your own</h2>
+      <p className="note">Undercover, you and {COMPUTER_FRIENDS} computer friends hide from a computer detective. As the detective, you look for {COMPUTER_HIDERS} computer players. Exploring, nobody is after you. Points don’t count. To play with people, you need {missing} more.</p>
       <div className="row">
-        <button className="btn" disabled={starting} onClick={() => void go('undercover')}>Be undercover</button>
-        <button className="btn" disabled={starting} onClick={() => void go('detective')}>Be the detective</button>
+        <button className="btn" disabled={starting} onClick={() => void go('undercover')}>Undercover</button>
+        <button className="btn" disabled={starting} onClick={() => void go('detective')}>Detective</button>
+        <button className="btn plain" disabled={starting} onClick={() => void go('explore')}>Explore</button>
       </div>
     </div>
   );
@@ -160,6 +163,7 @@ export function Lobby() {
 
         <SettingsList host={host} />
 
+        {host && here.length > 1 && missing > 0 && !settings.computer && <p className="note">Can’t wait? Switch on the computer detective, and two can hide together.</p>}
         {host && here.length === 1 && missing ? <Practice missing={missing} /> : host ? (
           <button className="btn big" onClick={() => void start()} disabled={starting || missing > 0 || waiting.length > 0}>
             {missing ? `Waiting for ${missing} more player${missing > 1 ? 's' : ''}` : waiting.length ? `Waiting for ${waiting.length} to ready up` : 'Start the round'}

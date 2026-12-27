@@ -2,7 +2,7 @@
  * Plays the built game in real browsers with real key presses and clicks.
  * Six rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made of
  * several tabs of the same browser, one of phones played by touch, one at school, one at the museum,
- * and one with nobody else in it.
+ * and one with the computer as everybody else.
  *
  *   npm run build && npm run test:e2e
  *   npm run test:e2e -- phones          only the named rooms
@@ -28,7 +28,7 @@ mkdirSync(shots, { recursive: true });
 const app = createApp({
   staticDir: process.env.CLIENT_DIR ?? `${root}dist/client`,
   countdown: 3,
-  limits: { ...SETTING_LIMITS, duration: { min: 15, max: 180, step: 15 } },
+  limits: { ...SETTING_LIMITS, duration: { min: 15, max: 600, step: 15 } },
 });
 const url = `http://localhost:${await app.listen(0)}`;
 
@@ -181,6 +181,14 @@ class Tab {
     await this.click('Create a room');
     return (await this.page.getByTitle('Copy the code').textContent())!;
   }
+  /** Leaves the room. The game asks again during a round, but only for a moment. */
+  async quit() {
+    for (let i = 0; i < 6 && !(await this.has('Create a room')); i++) {
+      await this.click(/^Leave/);
+      await this.page.waitForTimeout(200);
+    }
+    await this.sees('Create a room');
+  }
   async join(code: string) {
     await this.page.goto(`${url}/?room=${code}&debug=1`);
     await this.page.getByLabel('Your nickname').fill(this.name);
@@ -279,6 +287,8 @@ class Tab {
         if (x > 2 && y > 2) out.push(`${a.s} overlaps ${b.s} by ${Math.round(x)}×${Math.round(y)}`);
       }));
       for (const e of document.querySelectorAll('.sign, .card')) if (e.scrollWidth > e.clientWidth + 1) out.push(`${e.className} content is cut off`);
+      // Buttons side by side stay inside their panel.
+      for (const e of document.querySelectorAll('.sign .row')) if (e.scrollWidth > e.clientWidth + 1) out.push('buttons stick out of their row');
       return out;
     });
     assert.deepEqual(bad, [], `${this.name}, ${where}`);
@@ -604,11 +614,9 @@ async function phoneRoom(chrome: Browser, safari: Browser) {
   assert.ok(marked);
   say('phones', `${det.name} marked by tapping and tagged with the button`);
 
-  await a.click('Leave');
-  await a.click('Leave this round?');
+  await a.quit();
   await a.sees('Create a room');
-  await b.click('Leave');
-  await b.click('Leave this round?');
+  await b.quit();
   await det.sees('The detective wins');
   await det.page.waitForTimeout(3500);
   await det.tidy('reveal');
@@ -687,6 +695,9 @@ async function museumRoom(chrome: Browser) {
   const tabs = await Promise.all([Tab.open(chrome, 'Uma'), Tab.open(chrome, 'Gus'), Tab.phone(chrome, 'Lin', 390, 760)]);
   const code = await tabs[0].create();
   await tabs[0].page.getByRole('radio', { name: 'Museum of Odd Art' }).click();
+  // A lot happens in this one.
+  for (let i = 0; i < 12; i++) await tabs[0].click('Raise: Round length');
+  await tabs[0].sees('6:00');
   await Promise.all(tabs.slice(1).map((t) => t.join(code)));
   await tabs[1].sees('Museum of Odd Art');
   await tabs[0].page.waitForTimeout(1500);
@@ -779,11 +790,14 @@ async function museumRoom(chrome: Browser) {
     }
     await a.sees('Your errands', 1000);
     say('museum', `${b.name} let ${a.name} out`);
+    // Nobody stays around after that.
+    await a.walk(() => ({ x: 14, z: -10.5 }), 1);
     for (let i = 0; i < 20 && !(await caught()); i++) {
       await det.walk(at(prey), 1.7);
       await det.accuse(prey);
       await det.page.waitForTimeout(350);
     }
+    assert.ok(await caught(), `${det.name} caught ${a.name} again`);
     await det.walk(() => jail.door, 1.4);
     await a.sees('Locked in the display case', 3000);
   }
@@ -795,51 +809,99 @@ async function museumRoom(chrome: Browser) {
 }
 
 const flags = ['--use-angle=default', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
-/** Nobody else around: both roles, one after the other, on a computer; and a look at the same on a phone. */
+/** Nobody else around: walking about, hiding from the computer and looking for it. Then hiding from it together. */
 async function soloRoom(chrome: Browser) {
   const [me, phone] = await Promise.all([Tab.open(chrome, 'Ada'), Tab.phone(chrome, 'Bo', 390, 760)]);
   const [code] = await Promise.all([me.create(), phone.create()]);
   await Promise.all([me, phone].map((t) => t.tidy('alone in the lobby')));
   await me.shot('solo-lobby');
   await phone.shot('solo-lobby-phone');
-  await Promise.all([me, phone].map((t) => t.click('Be undercover')));
+  await Promise.all([me, phone].map((t) => t.click('Explore')));
   await Promise.all([me, phone].map((t) => t.sees('have a look around')));
   await phone.crowded();
   await phone.shot('solo-briefing-phone');
   await runErrand(me);
-  await me.shot('solo-undercover');
   await Promise.all([me, phone].map((t) => t.tidy('alone in a round')));
-  say('solo', `${me.name} went undercover alone and finished an errand`);
+  say('solo', `${me.name} explored alone and finished an errand`);
 
-  await me.click('Leave');
-  await me.click('Leave this round?');
+  await me.quit();
   const again = await me.create();
   assert.notEqual(again, code);
+  await me.click('Undercover');
+  await me.sees('Inspector Clank can’t see you yet');
+  await me.crowded();
+  await me.tidy('hiding from the computer');
+  await me.shot('solo-undercover');
+  const round = () => (app.rooms.get(again) as unknown as { round: Round }).round;
+  const [cop] = round().detectives;
+  const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
+  const before = at(cop.entity)(await me.view());
+  await me.page.waitForFunction(() => (window as unknown as { blendin: { debug(): View } }).blendin.debug().rest <= 0 && !document.querySelector('.briefing'));
+  // Asking for it: pulling faces right in front of the detective, until that has consequences.
+  const caught = () => me.has(/You’ve been caught|Locked in the bandstand|wins/);
+  for (let i = 0; i < 6 && !(await caught()); i++) {
+    for (let k = 0; k < 40 && !(await caught()); k++) {
+      const v = await me.view();
+      const [a, b] = [at(v.me!)(v), at(cop.entity)(v)];
+      if (Math.hypot(a.x - b.x, a.z - b.z) < 5 && v.rest <= 0) break;
+      await me.walk(at(cop.entity), 4.5).catch(() => {});
+      await me.page.waitForTimeout(250);
+    }
+    await me.page.keyboard.press('Space');
+    if (i === 0) await me.page.waitForTimeout(500).then(() => me.shot('solo-goof'));
+    for (let k = 0; k < 30 && !(await caught()); k++) await me.page.waitForTimeout(100);
+  }
+  assert.ok(await caught(), 'the computer catches whoever clowns about in front of it');
+  await me.shot('solo-caught');
+  const after = at(cop.entity)(await me.view());
+  assert.ok(Math.hypot(after.x - before.x, after.z - before.z) > 1, 'the computer walks about');
+  await me.sees(/Locked in the bandstand|wins/, 25_000);
+  await me.page.waitForTimeout(500);
+  await me.tidy('locked up by the computer');
+  await me.shot('solo-jailed');
+  say('solo', `${me.name} was caught by a computer detective and led to the bandstand`);
+
+  await me.quit();
+  const third = await me.create();
   await me.page.getByRole('radio', { name: 'Museum of Odd Art' }).click();
-  await me.click('Be the detective');
+  await me.click(/^Detective$/);
   await me.sees('3 computer players are getting into character');
-  await me.shot('solo-blindfold');
   await me.sees('The case');
   await me.crowded();
-  const { round } = app.rooms.get(again) as unknown as { round: Round };
-  const hiders = [...round.parts.values()].filter((p) => p.computer);
+  const hunt = (app.rooms.get(third) as unknown as { round: Round }).round;
+  const hiders = [...hunt.parts.values()].filter((p) => p.computer);
   assert.equal(hiders.length, 3);
-  for (const h of hiders) {
-    for (let i = 0; i < 20 && h.caughtAt === null; i++) {
-      await me.walk((v) => v.entities.find((e) => e.id === h.entity)!, 1.7);
-      await me.accuse(h.entity);
-      await me.page.waitForTimeout(350);
-    }
-    assert.ok(h.caughtAt !== null, `caught ${h.playerId}`);
-    if (h !== hiders[2]) await me.walk(() => worldOf('museum').jail.door, 1.4);
+  // They let each other out, so this can take more than one go.
+  for (let i = 0; i < 60 && !hunt.result; i++) {
+    const v = await me.view();
+    const near = hiders.filter((h) => h.caughtAt === null).sort((p, q) => [p, q].map((h) => Math.hypot(at(h.entity)(v).x - at(v.me!)(v).x, at(h.entity)(v).z - at(v.me!)(v).z)).reduce((a, b) => a - b))[0];
+    if (!near) continue;
+    await me.walk(at(near.entity), 1.7);
+    await me.accuse(near.entity);
+    await me.page.waitForTimeout(350);
+    if (near.caughtAt !== null && !hunt.result) await me.walk(() => worldOf('museum').jail.door, 1.4);
   }
-  await me.sees('The detective wins');
+  await me.sees('The detective wins', 3000);
   await me.page.waitForTimeout(1500);
   await me.tidy('alone with the results');
   await me.shot('solo-results');
-  await me.click('Be undercover');
-  await me.sees('have a look around');
-  say('solo', `${me.name} caught all three computer players, and went straight into another round`);
+  say('solo', `${me.name} caught all three computer players`);
+
+  // Two people, and nobody has to be the detective.
+  await me.click('Back to lobby');
+  await phone.quit();
+  await phone.join(third);
+  await me.sees('Switch on the computer detective');
+  await me.page.getByRole('switch', { name: 'Computer detective' }).click();
+  await Promise.all([me, phone].map((t) => t.tidy('a computer detective in the lobby')));
+  await me.shot('duo-lobby');
+  await me.click('Start the round');
+  await Promise.all([me, phone].map((t) => t.sees('You’re undercover')));
+  await Promise.all([me, phone].map((t) => t.sees('Inspector Clank can’t see you yet')));
+  await phone.crowded();
+  await Promise.all([me, phone].map((t) => t.tidy('two against the computer')));
+  await phone.shot('duo-phone');
+  say('solo', `${me.name} and ${phone.name} went undercover together`);
 }
 
 const [chrome, safari] = await Promise.all([chromium.launch({ channel: 'chrome', args: flags }), webkit.launch()]);

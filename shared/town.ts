@@ -20,6 +20,10 @@ export class Brain {
   private dir: Dir = 0;
   private stuck = 0;
   private wantsE = false;
+  /** Something it means to do as soon as it is free. Only for characters that stand in for a player. */
+  wish: Kind | null = null;
+  /** Wants to get away from here first. */
+  private bolting = false;
   /** Seconds left of being in a hurry. */
   private hurry = 0;
 
@@ -47,6 +51,11 @@ export class Brain {
   }
 
   think(b: Body, town: Town): { dir: Dir; interact: boolean } {
+    if (b.goof > 0) {
+      this.rest(0);
+      this.bolting = true;
+      return { dir: 0, interact: false };
+    }
     if (b.daze > 0) {
       this.rest(rand(0.4, 2));
       return { dir: 0, interact: false };
@@ -116,11 +125,11 @@ export class Brain {
 
   private decide(b: Body, town: Town) {
     const { world } = town;
-    const r = Math.random();
+    const r = this.bolting ? 0.7 : this.wish ? 0 : Math.random();
     let target: Point | null = null;
     this.goal = -1;
     if (r < 0.62) {
-      const kind: Kind = pick(world.kinds);
+      const kind: Kind = this.wish ?? pick(world.kinds);
       const free = world.slots.filter((s) => s.kind === kind && !town.taken(s.id));
       if (free.length) {
         const s = pick(free);
@@ -140,7 +149,9 @@ export class Brain {
     } else if (r < 0.88) {
       target = world.nav.randomPoint();
       // Mostly short strolls.
-      for (let i = 0; i < 4 && Math.hypot(target.x - b.x, target.z - b.z) > 14; i++) target = world.nav.randomPoint();
+      const far = (p: Point) => Math.hypot(p.x - b.x, p.z - b.z);
+      for (let i = 0; i < 4 && (this.bolting ? far(target) < 9 : far(target) > 14); i++) target = world.nav.randomPoint();
+      this.bolting = false;
     }
     if (!target) {
       this.mode = 'fidget';
@@ -158,6 +169,7 @@ export class Brain {
   private arrive() {
     const goal = this.goal;
     if (goal >= 0) {
+      this.wish = null;
       this.rest(rand(0.05, 0.6));
       this.wantsE = true;
     } else {
@@ -234,6 +246,8 @@ export class Town {
   bodies: Body[] = [];
   /** Null for bodies steered by a person. */
   brains: (Brain | null)[] = [];
+  /** Called when a character without a player completes an activity. */
+  onDone: (body: number, kind: Kind) => void = () => {};
   /** Bodies no longer in play. */
   gone = new Set<number>();
   private readonly owner: Int16Array;
@@ -287,7 +301,8 @@ export class Town {
       const brain = this.brains[i];
       if (!brain || this.gone.has(i)) continue;
       const { dir, interact } = brain.think(this.bodies[i], this);
-      this.drive(i, dir, interact, this.runs && brain.runs(this.bodies[i]));
+      const done = this.drive(i, dir, interact, this.runs && brain.runs(this.bodies[i]));
+      if (done) this.onDone(i, done);
     }
   }
 

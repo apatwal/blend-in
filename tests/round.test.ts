@@ -8,7 +8,7 @@ import { decodeSnapshot } from '../shared/snapshot';
 import { Round } from '../server/round';
 
 const { slots: SLOTS } = WORLDS.square;
-const settings = { map: 'square' as const, duration: 600, npcCount: 40, guesses: 3, giggles: 0, detectives: 1, camping: 0, calm: false, sprint: false, minimap: false };
+const settings = { map: 'square' as const, duration: 600, npcCount: 40, guesses: 3, giggles: 0, detectives: 1, camping: 0, calm: false, sprint: false, minimap: false, computer: false };
 const make = (ids = ['a', 'b', 'c'], extra = {}) => {
   const r = new Round(1, { ...settings, ...extra }, ['det'], ids, 1);
   while (r.phase === 'countdown') r.step();
@@ -205,6 +205,7 @@ describe('round', () => {
     expect(r.result).toEqual({ outcome: 'detective', reason: 'all-caught' });
 
     const s = solo({ map: 'school' });
+    Object.assign(s.town.bodies[entityOf(s, 'c1')], { x: -14, z: 0 });
     accuse(s, entityOf(s, 'c1'));
     expect(s.parts.get('c1')!.custody).toBe('tow');
     for (let i = 0; i < (TOW_SECONDS + 1) * TICK_RATE; i++) s.step();
@@ -353,6 +354,8 @@ describe('round', () => {
 
     it('lets them slip away if the detective dawdles', () => {
       const s = locked();
+      // Well away from the door.
+      Object.assign(s.body('a'), { x: from[0], z: from[1] });
       accuse(s.r, entityOf(s.r, 'a'));
       for (let i = 0; i < TOW_SECONDS * TICK_RATE + 5; i++) s.r.step();
       expect(s.log).toMatchObject([{ type: 'escape', players: ['a'], rescuer: null }]);

@@ -9,13 +9,15 @@ import { clock } from './Lobby';
 const useJail = () => WORLDS[useApp((s) => s.room!.round!.map)].jail;
 
 function Roster() {
-  const players = useApp((s) => s.room!.players);
+  const people = useApp((s) => s.room!.players);
+  const computers = useApp((s) => s.room!.round!.computers);
+  const players = [...people, ...computers.map((c) => ({ ...c, connected: true }))];
   const me = useApp((s) => s.seat?.playerId);
   const order = { detective: 0, undercover: 1, towed: 2, jailed: 2, lobby: 3, spectating: 4 };
   const tag = { detective: 'Detective', undercover: 'Undercover', towed: 'Caught', jailed: 'Locked up', spectating: 'Watching', lobby: '' };
   return (
     <ul className="roster">
-      {[...players].sort((a, b) => order[a.status] - order[b.status]).map((p) => (
+      {players.sort((a, b) => order[a.status] - order[b.status]).map((p) => (
         <li key={p.id} className={`${p.status} ${p.connected ? '' : 'away'}`}>
           <span>{p.name}{p.id === me && <i> (you)</i>}</span>
           <small>{p.connected ? tag[p.status] : 'Offline'}</small>
@@ -205,7 +207,7 @@ export function Hud() {
   const settings = useApp((s) => s.room!.settings);
   const players = useApp((s) => s.room!.players);
   const me = useApp((s) => s.seat?.playerId);
-  const names = round.detectives.map((d) => players.find((p) => p.id === d.id)?.name).filter((n) => n !== undefined);
+  const names = round.detectives.map((d) => [...players, ...round.computers].find((p) => p.id === d.id)?.name).filter((n) => n !== undefined);
   const partners = round.detectives.filter((d) => d.id !== me).map((d) => players.find((p) => p.id === d.id)?.name).filter((n) => n !== undefined);
   const several = round.detectives.length > 1;
   const aiming = useApp((s) => s.captured && s.role.role === 'detective');
@@ -237,7 +239,7 @@ export function Hud() {
       {phase === 'countdown' && role === 'undercover' && (
         <div className="briefing">
           <h2>You’re undercover</h2>
-          <p>That’s you, right in front. {round.practice ? 'Nobody is after you, so have a look around.' : `Act natural. ${joinNames(names) || 'The detective'} can’t see you yet.`}</p>
+          <p>That’s you, right in front. {!round.detectives.length ? 'Nobody is after you, so have a look around.' : `Act natural. ${joinNames(names) || 'The detective'} can’t see you yet.`}</p>
         </div>
       )}
       <div className="action"><Action /></div>

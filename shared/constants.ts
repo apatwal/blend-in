@@ -37,10 +37,13 @@ export const COUNTDOWN_SECONDS = 8;
 export const OBJECTIVES_PER_PLAYER = 4;
 
 export const MIN_PLAYERS = 3;
-/** Computer players hiding in the crowd when somebody practises as the detective. */
+/** Computer players hiding in the crowd when somebody plays alone: from them as the detective, or along with them. */
 export const COMPUTER_HIDERS = 3;
+export const COMPUTER_FRIENDS = 2;
 /** Seconds, on average, before a computer player who could goof off does. */
 export const COMPUTER_GOOF_EVERY = 20;
+/** And before one gets on with its errands. */
+export const COMPUTER_ERRAND_EVERY = 15;
 export const MAX_PLAYERS = 11;
 export const NAME_MAX = 14;
 export const CODE_LENGTH = 6;
@@ -73,13 +76,15 @@ export interface Settings {
   sprint: boolean;
   /** Everybody gets a little map with the detectives on it. */
   minimap: boolean;
+  /** The computer plays the detectives, so that everybody can hide. */
+  computer: boolean;
 }
 export type NumberSetting = 'duration' | 'npcCount' | 'guesses' | 'giggles' | 'detectives' | 'camping';
-export type SwitchSetting = 'calm' | 'sprint' | 'minimap';
+export type SwitchSetting = 'calm' | 'sprint' | 'minimap' | 'computer';
 export const DEFAULT_SETTINGS: Settings = {
-  map: 'square', duration: 180, npcCount: 50, guesses: 5, giggles: 45, detectives: 1, camping: 30, calm: true, sprint: true, minimap: true,
+  map: 'square', duration: 180, npcCount: 50, guesses: 5, giggles: 45, detectives: 1, camping: 30, calm: true, sprint: true, minimap: true, computer: false,
 };
-export const SWITCHES: SwitchSetting[] = ['calm', 'sprint', 'minimap'];
+export const SWITCHES: SwitchSetting[] = ['calm', 'sprint', 'minimap', 'computer'];
 export type SettingLimits = Record<NumberSetting, { min: number; max: number; step: number }>;
 export const SETTING_LIMITS: SettingLimits = {
   duration: { min: 60, max: 600, step: 30 },
