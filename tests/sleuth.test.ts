@@ -101,9 +101,13 @@ describe.each(MAP_IDS)('a round against the computer: %s', (map) => {
       const bodies = r.detectives.map((d) => r.town.bodies[d.entity]);
       let from = bodies.map((b) => ({ x: b.x, z: b.z }));
       expect(r.phase).toBe('countdown');
-      while (r.phase === 'countdown') r.step();
-      // Blindfolded until now.
-      bodies.forEach((b, i) => expect(Math.hypot(b.x - from[i].x, b.z - from[i].z)).toBeLessThan(0.1));
+      while (r.phase === 'countdown') {
+        r.step();
+        // Blindfolded until now.
+        expect(bodies.some((b) => b.moving)).toBe(false);
+      }
+      // Somebody brushing past may have nudged it, but no more than that.
+      bodies.forEach((b, i) => expect(Math.hypot(b.x - from[i].x, b.z - from[i].z)).toBeLessThan(0.5));
       let far = bodies.map(() => 0);
       for (let i = 1; !r.result; i++) {
         r.step();

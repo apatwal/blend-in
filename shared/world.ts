@@ -1,5 +1,5 @@
 import { BODY_RADIUS, INTERACT_RANGE } from './constants';
-import type { Block, Collider, Kind, Prop, Slot } from './map';
+import type { Block, Collider, Kind, Prop, Slot, Vent } from './map';
 import type { Plan } from './maps/plan';
 import { Nav } from './nav';
 
@@ -52,6 +52,7 @@ export class World {
   readonly colliders: Collider[];
   readonly blocks: Block[];
   readonly slots: Slot[];
+  readonly vents: Vent[];
   /** Every kind of activity to be found here. */
   readonly kinds: Kind[];
   /** The ones that can turn up on an errand list. */
@@ -75,6 +76,7 @@ export class World {
     this.ceiling = plan.ceiling;
     this.colliders = plan.colliders;
     this.slots = plan.slots;
+    this.vents = plan.vents;
     this.kinds = [...new Set(plan.slots.map((s) => s.kind))];
     this.errands = this.kinds.filter((k) => k !== jail.kind);
     this.nav = new Nav(this);

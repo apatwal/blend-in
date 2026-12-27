@@ -152,6 +152,13 @@ picture('portrait', 11.4, FACE, 0, 1.9);
 // Flush with the wall: a gap as wide as a person is a trap.
 p.bench(21.6, 17.4, 3);
 
+// --- Vents ---
+p.vent('the portraits', -12.5, -12);
+p.vent('the sculptures', 10.4, -15);
+p.vent('the light room', 10, 5.6);
+p.vent('the café', -13.8, 16.8);
+p.vent('the old bones', 10, 16.8);
+
 export const museum = new World('museum', 'Museum of Odd Art', HALF, p, { x: 0, z: 15 }, {
   name: 'the display case',
   keeper: 'the curator',

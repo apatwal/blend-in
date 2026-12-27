@@ -19,8 +19,11 @@ describe('a round over the network', () => {
     expect(under[0].snap!.entities).toHaveLength(54);
     await until(() => det.snap!.entities.length === 54, 'blindfold off');
 
-    // Nobody has been told about any character but their own.
-    expect(new Set(under.map((c) => c.role.entity)).size).toBe(3);
+    // People who hide know about each other. Nobody else has been told about any character but their own.
+    const hiding = under.map((c) => c.role.entity!);
+    expect(new Set(hiding).size).toBe(3);
+    for (const c of under) expect([...c.role.friends, c.role.entity].sort()).toEqual([...hiding].sort());
+    for (const [name, data] of det.log) if (name === 'role') expect(data).toMatchObject({ friends: [] });
     for (const c of list) {
       expect(c.log.filter(([n]) => n === 'role').at(-1)![1]).toEqual(c.role);
       for (const [name, data] of c.log) {

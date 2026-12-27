@@ -119,6 +119,13 @@ for (const x of [8.2, 10.6]) p.slot('freethrow', x, 17.6, Math.atan2(21.75 - 17.
 p.box('bleachers', 16.8, 20.9, 8, 1.9, 2);
 for (const x of [13.8, 15.8, 17.8, 19.8]) p.slot('bleachers', x, 19.5, NORTH, x, 20.25);
 
+// --- Vents ---
+p.vent('the classroom', -11, -6);
+p.vent('the science lab', -3.8, -17.5);
+p.vent('the library', 9.5, -9.5);
+p.vent('the cafeteria', -13.5, 12);
+p.vent('the gym', 13, 14);
+
 export const school = new World('school', 'South Brunswick High', HALF, p, { x: 0, z: 1 }, {
   name: 'Manny’s Room',
   keeper: 'Manny',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAMP_RANGE, DETECTIVE_SPEED, GOOF_COOLDOWN, GOOF_SECONDS, POINTS, RECHARGE_SECONDS, RUN_SPEED, SPRINT_SECONDS, STAMINA, TAG_COOLDOWN, TICK_RATE, TOW_SECONDS, WALK_SPEED } from '../shared/constants';
+import { CAMP_RANGE, DETECTIVE_SPEED, GOOF_COOLDOWN, GOOF_SECONDS, POINTS, RECHARGE_SECONDS, RUN_SPEED, SPRINT_SECONDS, STAMINA, TAG_COOLDOWN, TICK_RATE, TOW_SECONDS, VENT_COOLDOWN, VENT_SECONDS, WALK_SPEED } from '../shared/constants';
 import { Act } from '../shared/map';
 import { WORLDS } from '../shared/maps';
 import { Press, RUN } from '../shared/protocol';
@@ -415,6 +415,74 @@ describe('round', () => {
     });
   });
 
+  describe('vents', () => {
+    const { vents } = WORLDS.square;
+    /** A round with the detective standing at a vent. */
+    const at = (vent: number, extra = {}) => {
+      const r = alone(make(undefined, extra));
+      const body = r.town.bodies[r.detectives[0].entity];
+      Object.assign(body, { x: vents[vent].x, z: vents[vent].z });
+      return { r, body };
+    };
+    const run = (r: Round, seconds: number) => { for (let i = 0; i < Math.round(seconds * TICK_RATE); i++) r.step(); };
+
+    it('take a detective from one to another, faster than anybody can run', () => {
+      const { r, body } = at(0);
+      const heard: [number, number][] = [];
+      r.onVent = (from, to) => heard.push([from, to]);
+      expect(r.vent('det', 3)).toEqual({ ok: true });
+      expect(heard).toEqual([[0, 3]]);
+      r.step();
+      expect(decodeSnapshot(r.snapshot()).entities.find((e) => e.id === r.detectives[0].entity)!.act).toBe(Act.Vent);
+      // Neither walking nor pressing anything gets them out early, or anywhere else.
+      let seq = 0;
+      let ticks = 1;
+      for (; body.stage !== Stage.Free && ticks < 300; ticks++) {
+        r.input('det', ++seq, 5, Press.Interact);
+        r.step();
+      }
+      expect(ticks / TICK_RATE).toBeCloseTo(VENT_SECONDS, 1);
+      expect(Math.hypot(body.x - vents[3].x, body.z - vents[3].z)).toBeLessThan(0.3);
+      expect(Math.hypot(vents[0].x - vents[3].x, vents[0].z - vents[3].z) / RUN_SPEED).toBeGreaterThan(VENT_SECONDS * 3);
+    });
+
+    it('are for detectives only, from close by, and not over and over', () => {
+      const { r, body } = at(1);
+      Object.assign(r.town.bodies[entityOf(r, 'a')], { x: vents[1].x + 1, z: vents[1].z });
+      for (const who of ['a', 'nobody']) expect(r.vent(who, 0)).toHaveProperty('error');
+      for (const to of [1, -1, 99, 0.5, NaN, '0' as never, undefined as never]) expect(r.vent('det', to)).toHaveProperty('error');
+      body.x += 4;
+      expect(r.vent('det', 0)).toHaveProperty('error');
+      body.x -= 4;
+      expect(r.vent('det', 0)).toEqual({ ok: true });
+      expect(r.vent('det', 2)).toHaveProperty('error');
+      // Nobody gets tagged from in there.
+      expect(r.tag('det', entityOf(r, 'a'))).toHaveProperty('error');
+      run(r, VENT_SECONDS + VENT_COOLDOWN - 0.5);
+      expect(r.vent('det', 2)).toHaveProperty('error');
+      run(r, 1);
+      expect(r.vent('det', 2)).toEqual({ ok: true });
+    });
+
+    it('have no room for a prisoner, and leave no footsteps to follow', () => {
+      const { r, body } = at(2);
+      const a = r.town.bodies[entityOf(r, 'a')];
+      accuse(r, entityOf(r, 'a'));
+      Object.assign(body, { x: vents[2].x, z: vents[2].z });
+      expect(r.vent('det', 0)).toHaveProperty('error');
+      run(r, TOW_SECONDS + 1);
+      expect(r.publicState().prisoners).toHaveLength(0);
+      Object.assign(body, { x: vents[2].x, z: vents[2].z });
+      run(r, 0.2);
+      expect(r.vent('det', 0)).toEqual({ ok: true });
+      run(r, VENT_SECONDS + 0.1);
+      // Whoever is caught right after walks where the detective does, not off towards the other vent.
+      expect(accuse(r, entityOf(r, 'a'))).toMatchObject({ hit: true });
+      run(r, 1);
+      expect(Math.hypot(a.x - body.x, a.z - body.z)).toBeLessThan(1.2);
+    });
+  });
+
   describe('settings', () => {
     /** Runs a player east along the bottom of the square and reports the distance covered. */
     const dash = (r: Round, id: string, ticks: number, keys: number, from = 0) => {
@@ -559,8 +627,8 @@ describe('round', () => {
         expect(CAMP_RANGE).toBeGreaterThan(3);
         wait(20);
         expect(log).toHaveLength(1);
-        expect(r.self('det')!.at(-1)).toBeGreaterThan(8);
-        expect(r.self('det')!.at(-1)).toBeLessThan(11);
+        expect(r.self('det')![17]).toBeGreaterThan(8);
+        expect(r.self('det')![17]).toBeLessThan(11);
         expect(r.self('b')!.at(-1)).toBe(-1);
         wait(11);
         expect(log).toEqual(['jailed', 'camped']);

@@ -1,8 +1,8 @@
-import { DT, HEADINGS, RECHARGE_SECONDS, RUN_SPEED, SECOND_WIND, SPRINT_SECONDS, STAMINA, WALK_SPEED } from './constants';
+import { DT, HEADINGS, RECHARGE_SECONDS, RUN_SPEED, SECOND_WIND, SPRINT_SECONDS, STAMINA, VENT_SECONDS, WALK_SPEED } from './constants';
 import { Act, kindInfo } from './map';
 import type { World } from './world';
 
-export const Stage = { Free: 0, Approach: 1, Acting: 2 } as const;
+export const Stage = { Free: 0, Approach: 1, Acting: 2, Vent: 3 } as const;
 export type Stage = (typeof Stage)[keyof typeof Stage];
 
 /**
@@ -35,10 +35,12 @@ export interface Body {
   winded: boolean;
   /** Ran on this tick, for whichever reason. */
   running: boolean;
+  /** The vent being crawled to. */
+  exit: number;
 }
 
 export function makeBody(x: number, z: number, h: number, speed = WALK_SPEED): Body {
-  return { x, z, h, speed, moving: false, stage: Stage.Free, slot: -1, t: 0, armed: true, daze: 0, goof: 0, sprint: 0, stamina: STAMINA, winded: false, running: false };
+  return { x, z, h, speed, moving: false, stage: Stage.Free, slot: -1, t: 0, armed: true, daze: 0, goof: 0, sprint: 0, stamina: STAMINA, winded: false, running: false, exit: -1 };
 }
 
 /** Direction input: 0 is "none", 1..HEADINGS are even steps from +x towards +z. */
@@ -69,6 +71,13 @@ export function begin(b: Body, slot: number) {
   b.armed = false;
 }
 
+/** Climbs into a vent, to come out of another one. */
+export function crawl(b: Body, exit: number) {
+  b.stage = Stage.Vent;
+  b.exit = exit;
+  b.t = 0;
+}
+
 /** Advances one tick. Returns true on the tick an activity is completed. */
 export function stepBody(world: World, b: Body, dir: Dir, run = false): boolean {
   b.moving = b.running = false;
@@ -79,6 +88,16 @@ export function stepBody(world: World, b: Body, dir: Dir, run = false): boolean 
   } else {
     b.stamina = Math.min(STAMINA, b.stamina + (DT * STAMINA) / RECHARGE_SECONDS);
     if (b.stamina >= STAMINA * SECOND_WIND) b.winded = false;
+  }
+  if (b.stage === Stage.Vent) {
+    const half = b.t < VENT_SECONDS / 2;
+    b.t += DT;
+    if (half && b.t >= VENT_SECONDS / 2) {
+      b.x = world.vents[b.exit].x;
+      b.z = world.vents[b.exit].z;
+    }
+    if (b.t >= VENT_SECONDS) release(world, b);
+    return false;
   }
   if (b.daze > 0) {
     b.daze -= DT;
@@ -146,6 +165,7 @@ export function stepBody(world: World, b: Body, dir: Dir, run = false): boolean 
 }
 
 export function visibleAct(world: World, b: Body): Act {
+  if (b.stage === Stage.Vent) return Act.Vent;
   if (b.daze > 0) return Act.Startled;
   if (b.goof > 0) return Act.Goof;
   if (b.stage === Stage.Acting) return kindInfo(world.slots[b.slot].kind).act;

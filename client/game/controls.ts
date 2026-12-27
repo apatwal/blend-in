@@ -15,6 +15,8 @@ export const controls = {
   minimap: null as HTMLCanvasElement | null,
   /** Mark another character within reach. */
   next: () => {},
+  /** Crawl through the vent underfoot. */
+  vent: () => {},
 };
 
 /** Fingers and pens. Anything unidentified is treated as a mouse. */

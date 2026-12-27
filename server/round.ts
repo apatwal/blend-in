@@ -1,11 +1,11 @@
 import {
   CAMP_RANGE, COMPUTER_ERRAND_EVERY, COMPUTER_GOOF_EVERY, COUNTDOWN_SECONDS, DETECTIVE_SPEED, ERRAND_CALM, DOOR_RANGE, DT, GOOF_CLOSE, GOOF_COOLDOWN, GOOF_SECONDS, SPRINT_SECONDS, OBJECTIVES_PER_PLAYER, OUTFIT_COUNT, POINTS,
-  TAG_COOLDOWN, TAG_LENIENCY, TAG_RANGE, TOW_SECONDS, type Settings,
+  TAG_COOLDOWN, TAG_LENIENCY, TAG_RANGE, TOW_SECONDS, VENT_COOLDOWN, VENT_RANGE, VENT_SECONDS, type Settings,
 } from '../shared/constants';
 import { Act } from '../shared/map';
 import { worldOf, type MapId } from '../shared/maps';
 import { Press, RUN, type EndReason, type Escape, type Objective, type Prisoner, type PublicPlayer, type PublicRound, type Reveal, type RevealPlayer, type RoundOutcome, type SelfState } from '../shared/protocol';
-import { makeBody, visibleAct } from '../shared/sim';
+import { crawl, makeBody, Stage, visibleAct } from '../shared/sim';
 import { encodeSnapshot, type EntityState } from '../shared/snapshot';
 import { Brain, Town } from '../shared/town';
 import type { World } from '../shared/world';
@@ -108,6 +108,8 @@ export class Round {
 
   /** Called when prisoners are locked up or get away. `rescuer` is only for telling them privately. */
   onCustody: (e: { type: 'jailed' | 'escape'; how: Escape | null; players: string[]; rescuer: string | null; points: number; x: number; z: number }) => void = () => {};
+  /** Called when a detective takes to the vents. */
+  onVent: (from: number, to: number) => void = () => {};
   /** Called for every accusation. */
   onTag: (e: { by: string; entity: number; caught: Part | null }) => void = () => {};
   private phaseTicks: number;
@@ -215,6 +217,7 @@ export class Round {
     if (this.prisoners.some((p) => p.entity === entity)) return { error: 'Already caught.' };
     if (this.cleared.includes(entity)) return { error: 'Already proven innocent.' };
     const me = this.town.bodies[by.entity];
+    if (me.stage === Stage.Vent) return { error: 'Climb out first.' };
     if (Math.hypot(me.x - body.x, me.z - body.z) > TAG_RANGE + TAG_LENIENCY) return { error: 'Too far away. Get closer.' };
     // Lenient around corners too, for the same reason.
     if (!this.world.sees(me.x, me.z, body.x, body.z, TAG_LENIENCY / 2)) return { error: 'There’s a wall in the way.' };
@@ -245,6 +248,30 @@ export class Round {
     if (this.guessesLeft <= 0) this.finish('undercover', 'no-guesses');
     this.onTag({ by: playerId, entity, caught: null });
     return { hit: false, caught: null };
+  }
+
+  /** Sends a detective from the vent they are standing at to another one. */
+  vent(playerId: string, to: number): { error: string } | { ok: true } {
+    if (this.phase !== 'playing') return { error: 'The round is not running.' };
+    const part = this.onDuty.find((d) => d.playerId === playerId);
+    if (!part) return { error: 'Only detectives fit in there.' };
+    const b = this.town.bodies[part.entity];
+    const { vents } = this.world;
+    // As lenient as with tagging: the player sees a slightly newer position than this one.
+    const from = vents.findIndex((v) => Math.hypot(v.x - b.x, v.z - b.z) < VENT_RANGE + TAG_LENIENCY);
+    if (from < 0 || b.stage !== Stage.Free) return { error: 'There’s no vent here.' };
+    if (!Number.isInteger(to) || !vents[to] || to === from) return { error: 'That vent goes nowhere.' };
+    if (this.prisoners.some((p) => p.custody === 'tow' && p.captor === part)) return { error: 'No room in there for two.' };
+    if (part.rest > 0) return { error: 'Dust yourself off first.' };
+    part.rest = VENT_SECONDS + VENT_COOLDOWN;
+    crawl(b, to);
+    this.onVent(from, to);
+    return { ok: true };
+  }
+
+  /** The characters of everybody hiding along with this player. Detectives have no business knowing. */
+  friendsOf(part: Part): number[] {
+    return part.detective ? [] : this.undercover.filter((p) => p !== part && !p.left).map((p) => p.entity);
   }
 
   /** Hands a character to the server for the whole round. */
@@ -347,7 +374,10 @@ export class Round {
     this.tick++;
     const { town } = this;
     if (this.phase === 'reveal') return;
-    for (const d of this.detectives) d.cooldown = Math.max(0, d.cooldown - DT);
+    for (const d of this.detectives) {
+      d.cooldown = Math.max(0, d.cooldown - DT);
+      d.rest = Math.max(0, d.rest - DT);
+    }
 
     for (const part of this.parts.values()) {
       if (part.sleuth) {
@@ -380,7 +410,7 @@ export class Round {
       }
       part.silent++;
       if (this.phase === 'playing' && !part.detective) this.tickle(part, cmd?.press === Press.Goof);
-      const done = town.drive(part.entity, part.lastDir, cmd?.press === Press.Interact, part.lastRun);
+      const done = town.drive(part.entity, part.lastDir, !part.detective && cmd?.press === Press.Interact, part.lastRun);
       if (done) this.complete(part, done);
       if (!town.bodies[part.entity].moving) part.idleTicks++;
     }
@@ -462,6 +492,8 @@ export class Round {
     const { jail } = this.world;
     const { trail } = detective;
     const d = this.town.bodies[detective.entity];
+    // Footsteps do not go through vents.
+    if (trail[0] && Math.hypot(d.x - trail[0].x, d.z - trail[0].z) > 2) trail.length = 0;
     const last = trail[0];
     if (!last || Math.hypot(d.x - last.x, d.z - last.z) > 0.12) {
       trail.unshift({ x: d.x, z: d.z });
@@ -599,7 +631,7 @@ export class Round {
     const camp = watched ? Math.max(0, this.settings.camping - this.loiter) : -1;
     return [part.ack, b.x, b.z, b.h, b.stage, b.slot, b.t, b.armed ? 1 : 0, b.daze, b.goof, b.sprint, this.giggles && !part.detective ? Math.max(0, part.giggle) : -1, part.rest,
       part.custody === 'jail' ? 2 : part.custody === 'tow' ? 1 : 0, Number.isFinite(slip) ? Math.max(0, slip) : 0,
-      b.stamina, b.winded ? 1 : 0, camp];
+      b.stamina, b.winded ? 1 : 0, camp, b.exit];
   }
 
   /** What everybody may know about how somebody is doing. */

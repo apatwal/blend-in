@@ -65,6 +65,8 @@ export interface PrivateRole {
   /** The character this player controls. */
   entity: number | null;
   objectives: Objective[];
+  /** For undercover players: the characters of the others. A detective is never sent any. */
+  friends: number[];
 }
 
 export type RoundOutcome = 'detective' | 'undercover' | 'cancelled';
@@ -96,7 +98,7 @@ export interface Reveal {
 export type SelfState = [
   ack: number, x: number, z: number, h: number,
   stage: number, slot: number, t: number, armed: 0 | 1, daze: number, goof: number, sprint: number,
-  /** Seconds until the giggles win (-1: never), and until goofing off is possible again. */
+  /** Seconds until the giggles win (-1: never), and until goofing off is possible again. For detectives: until the next vent is. */
   giggle: number, rest: number,
   /** 0 free, 1 being led to jail, 2 in jail. */
   custody: 0 | 1 | 2,
@@ -105,6 +107,8 @@ export type SelfState = [
   stamina: number, winded: 0 | 1,
   /** For detectives: seconds until loitering opens the jail, or -1 while nobody is loitering. */
   camp: number,
+  /** The vent being crawled to. */
+  exit: number,
 ];
 
 /** What was pressed along with a direction. */
@@ -120,6 +124,8 @@ export type GameEvent =
   | { type: 'tag'; entity: number; hit: true; by: string; name: string }
   /** Somebody is goofing off right here. Says where, never who. */
   | { type: 'goof'; x: number; z: number }
+  /** A detective climbs into one vent, and is about to come out of another. */
+  | { type: 'vent'; from: number; to: number }
   | { type: 'jailed'; names: string[] }
   /** Prisoners are on the loose: let out by a friend, by dawdling on the way, or because detectives loitered at the jail. */
   | { type: 'escape'; names: string[]; how: Escape; x: number; z: number }
@@ -148,6 +154,8 @@ export interface ClientToServer {
   /** One message per simulation step: sequence number, direction 0..HEADINGS (0 is standing still), what else was pressed. */
   input: (seq: number, dir: number, press: number) => void;
   tag: (entity: number, cb: (r: Result) => void) => void;
+  /** For detectives standing at a vent: crawls to another one. */
+  vent: (to: number, cb: (r: Result) => void) => void;
 }
 
 export interface ServerToClient {

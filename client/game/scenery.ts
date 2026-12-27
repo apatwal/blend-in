@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { World } from '../../shared/world';
-import type { Kit } from './kit';
+import { Kit } from './kit';
 
 interface Light { sky: string; horizon: string; sun: string; sunPower: number; hemiSky: string; hemiGround: string; hemi: number }
 /** How a place is lit at four o'clock and at nightfall, and from where. */
@@ -65,6 +65,13 @@ export abstract class Scenery {
       this.lamps.push(l);
       this.group.add(l);
     }
+    const grates = new Kit();
+    for (const v of world.vents) {
+      grates.origin(v.x, 0, v.z).box(1.3, 0.05, 1.3, '#59616b').box(1.06, 0.056, 1.06, '#17141d');
+      for (let i = -2; i <= 2; i++) grates.box(1.06, 0.075, 0.07, '#8b95a1', 0, 0, i * 0.2);
+      for (const x of [-0.58, 0.58]) for (const z of [-0.58, 0.58]) grates.cyl(0.035, 0.03, 0.065, 6, '#c9d0d8', x, 0, z);
+    }
+    this.group.add(new THREE.Mesh(grates.build(), this.plain));
     scene.add(this.group);
   }
 

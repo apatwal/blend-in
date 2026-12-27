@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WALK_SPEED } from '../../shared/constants';
+import { WALK_SPEED, VENT_SECONDS } from '../../shared/constants';
 import { Act } from '../../shared/map';
 import type { MapId } from '../../shared/maps';
 import type { EntityState } from '../../shared/snapshot';
@@ -287,6 +287,13 @@ function strike(p: Float32Array, act: Act, s: number, stride: number, beat: numb
       p[P.look] = Math.sin(s * 16) * 0.3;
       break;
     }
+    case Act.Vent: {
+      // Hands up and straight down, then the same backwards.
+      const under = Math.max(0, Math.min(1, (Math.min(s, VENT_SECONDS - s) / VENT_SECONDS) * 3.2));
+      p[P.lift] = -1.9 * under;
+      p[P.lx] = p[P.rx] = -2.9 * Math.min(1, under * 3);
+      break;
+    }
     case Act.Cheer:
       p[P.lift] = Math.abs(Math.sin(s * 5 + beat)) * 0.07;
       p[P.lx] = p[P.rx] = -2.6;
@@ -298,8 +305,23 @@ function strike(p: Float32Array, act: Act, s: number, stride: number, beat: numb
 
 const HIP = 0.52;
 
+const BODY = ['torso', 'head', 'armL', 'armR', 'legL', 'legR'] as const;
+
+/**
+ * Paints only what is behind something. Drawn after the scenery and before the people, so that is
+ * always a thing and never a person. It counts as opaque because three.js keeps see-through things for last.
+ * The stencil has every pixel painted only once, or arms would show through bodies.
+ */
+const shade = (color: string) => new THREE.MeshBasicMaterial({
+  color, opacity: 0.55, depthFunc: THREE.GreaterDepth, depthWrite: false,
+  blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
+});
+
 export class People {
-  private parts: Record<'torso' | 'head' | 'armL' | 'armR' | 'legL' | 'legR' | 'cup' | 'face', THREE.InstancedMesh>;
+  private parts: Record<(typeof BODY)[number] | 'cup' | 'face', THREE.InstancedMesh>;
+  /** Silhouettes, for when people are to be made out behind walls. */
+  private readonly shades: THREE.InstancedMesh[];
   private readonly group = new THREE.Group();
   private readonly material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   private readonly persons = new Map<number, Person>();
@@ -316,10 +338,22 @@ export class People {
       m.count = 0;
       m.castShadow = true;
       m.frustumCulled = false;
+      m.renderOrder = 2;
       this.group.add(m);
       return m;
     };
     this.parts = { torso: make(), head: make(), armL: make(), armR: make(), legL: make(), legR: make(), cup: make(new Kit().cyl(0.06, 0.08, 0.13, 7, '#fff6df').build()), face: make(silly()) };
+    const silhouette = shade(isDetective ? '#d8420c' : '#2b1a4a');
+    this.shades = BODY.map((name) => {
+      const m = new THREE.InstancedMesh(empty, silhouette, capacity);
+      // In the very same places.
+      m.instanceMatrix = this.parts[name].instanceMatrix;
+      m.count = 0;
+      m.frustumCulled = false;
+      m.renderOrder = 1;
+      this.group.add(m);
+      return m;
+    });
     scene.add(this.group);
     this.setOutfit(0, 'square');
   }
@@ -343,13 +377,15 @@ export class People {
     set(this.parts.armR, a);
     set(this.parts.legL, l);
     set(this.parts.legR, l);
+    BODY.forEach((name, i) => { this.shades[i].geometry = this.parts[name].geometry; });
   }
 
   forget() {
     this.persons.clear();
   }
 
-  draw(list: EntityState[], now: number, dt: number) {
+  /** With `through`, everybody also shows behind walls. */
+  draw(list: EntityState[], now: number, dt: number, through = false) {
     this.frame++;
     const ease = 1 - Math.exp(-dt * 13);
     const turnEase = 1 - Math.exp(-dt * 12);
@@ -394,6 +430,7 @@ export class People {
       m.count = m === this.parts.cup ? cups : m === this.parts.face ? faces : n;
       m.instanceMatrix.needsUpdate = true;
     }
+    for (const m of this.shades) m.count = through ? n : 0;
   }
 
   private place(i: number, p: Person) {

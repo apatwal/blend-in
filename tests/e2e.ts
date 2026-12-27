@@ -32,7 +32,7 @@ const app = createApp({
 });
 const url = `http://localhost:${await app.listen(0)}`;
 
-type View = { me: number | null; map: MapId; zoom: number; yaw: number; pitch: number; captured: boolean; target: number | null; rest: number; entities: (EntityState & { screen: [number, number] })[] };
+type View = { me: number | null; map: MapId; zoom: number; yaw: number; pitch: number; captured: boolean; looking: boolean; above: boolean; target: number | null; rest: number; entities: (EntityState & { screen: [number, number] })[] };
 /** Eighth turns from straight ahead, clockwise. */
 const KEYS: string[][] = [['w'], ['w', 'd'], ['d'], ['d', 's'], ['s'], ['s', 'a'], ['a'], ['a', 'w']];
 const angle = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(to.z - from.z, to.x - from.x);
@@ -89,11 +89,20 @@ class Tab {
     page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
     page.on('console', (m) => { if (m.type() === 'error') problems.push(`${name}: ${m.text()}`); });
   }
-  static async open(browser: Browser, name: string) {
+  /** A computer. Some browsers never hand over the mouse, for example inside a frame: `free` acts like one. */
+  static async open(browser: Browser, name: string, free = false) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 760 } });
     const page = await context.newPage();
     const safari = browser.browserType().name() === 'webkit';
-    if (safari) await page.addInitScript(() => { Element.prototype.setPointerCapture = () => {}; });
+    // Mouse events made by hand cannot say how far a captured mouse moved.
+    if (safari || free) {
+      await page.addInitScript(() => {
+        Element.prototype.requestPointerLock = () => {
+          document.dispatchEvent(new Event('pointerlockerror'));
+          return Promise.reject(new Error('refused'));
+        };
+      });
+    }
     return new Tab(name, page, safari);
   }
   /** A phone, upright or on its side. */
@@ -123,8 +132,11 @@ class Tab {
   private at = { x: 640, y: 420 };
   /** Turns the camera the way a person would: by moving the mouse, or a finger on the right. */
   async face(yaw: number) {
-    const v = await this.view();
-    const turn = wrap(yaw - v.yaw);
+    // Detectives look down from above, always the same way.
+    if ((await this.view()).above) return;
+    // Wherever the cursor was last, the first event only says where it is now.
+    if (!this.fingers) await this.slide(this.at.x, this.at.y);
+    const turn = wrap(yaw - (await this.view()).yaw);
     if (Math.abs(turn) < 0.02) return;
     if (this.fingers) {
       const { width, height } = this.page.viewportSize()!;
@@ -140,38 +152,20 @@ class Tab {
       }
       return;
     }
-    const far = turn / (v.captured ? 0.0024 : 0.005);
-    if (v.captured) {
-      // The browser counts movement, wherever the cursor would be.
-      const steps = Math.ceil(Math.abs(far) / 200);
-      for (let i = 0; i < steps; i++) {
-        if (this.at.x + far / steps < 5 || this.at.x + far / steps > 1275) await this.page.mouse.move((this.at.x = far > 0 ? 5 : 1275), this.at.y);
-        await this.page.mouse.move((this.at.x += far / steps), this.at.y);
-      }
-      return;
+    const far = turn / 0.0024;
+    const steps = Math.ceil(Math.abs(far) / 200);
+    for (let i = 0; i < steps; i++) {
+      const next = this.at.x + far / steps;
+      // Stays clear of the sides, where a free cursor goes on turning. The game ignores one big jump.
+      if (next < 100 || next > 1180) await this.slide((this.at.x = far > 0 ? 100 : 1180), this.at.y);
+      await this.slide((this.at.x += far / steps), this.at.y);
     }
-    const x = 640 - far / 2;
-    if (this.brokenMouse) {
-      await this.fake('pointerdown', x, 420);
-      for (let i = 1; i <= 4; i++) await this.fake('pointermove', x + (far * i) / 4, 420);
-      return this.fake('pointerup', x + far, 420);
-    }
-    await this.page.mouse.move(x, 420);
-    await this.page.mouse.down();
-    await this.page.mouse.move(x + far, 420, { steps: 4 });
-    await this.page.mouse.up();
-    this.at = { x: x + far, y: 420 };
   }
+  private slide = (x: number, y: number) => (this.brokenMouse ? this.fake('pointermove', x, y) : this.page.mouse.move(x, y));
   /** Moves the mouse by this many pixels. */
   async nudge(dx: number, dy: number) {
     await this.page.mouse.move((this.at.x += dx), (this.at.y += dy));
     await this.page.waitForTimeout(100);
-  }
-  /** A click that hands the mouse to the game. */
-  async capture() {
-    await this.page.mouse.click((this.at.x = 640), (this.at.y = 420));
-    await this.page.waitForTimeout(200);
-    return (await this.view()).captured;
   }
   shot = (file: string) => this.page.screenshot({ path: `${shots}/${file}.png` });
 
@@ -222,37 +216,22 @@ class Tab {
     const box = (await this.page.locator('.pad .act').boundingBox())!;
     await this.fingers.tap(2, box.x + box.width / 2, box.y + box.height / 2);
   }
-  /** Looks at somebody and tags them, the way each device does it. */
+  /** Points at somebody and tags them, the way each device does it. */
   async accuse(id: number) {
-    const v = await this.view();
-    const [me, them] = [v.me, id].map((n) => v.entities.find((e) => e.id === n));
-    if (!me || !them) return;
-    await this.face(angle(me, them));
-    await this.page.waitForTimeout(90);
-    let now = await this.view();
-    if (now.captured) {
-      // The camera looks over a shoulder, so the last bit of aiming goes by the crosshair.
-      const { width, height } = this.page.viewportSize()!;
-      const off = now.entities.find((e) => e.id === id)!.screen[0] - width / 2;
-      await this.face(now.yaw + Math.atan(off / (height / 2 / Math.tan(Math.PI / 6))));
-      await this.page.waitForTimeout(60);
-      now = await this.view();
-    }
-    const spot = now.entities.find((e) => e.id === id)?.screen;
+    const spot = (await this.view()).entities.find((e) => e.id === id)?.screen;
     if (!spot) return;
     if (this.fingers) {
       await this.fingers.tap(3, ...spot);
       await this.page.waitForTimeout(120);
       if ((await this.view()).target === id) await this.act();
-    } else if (now.captured) {
-      if (now.target !== id) return;
-      await this.page.mouse.down();
-      await this.page.mouse.up();
-    } else if (this.brokenMouse) {
-      await this.fake('pointermove', ...spot);
-      await this.fake('pointerdown', ...spot);
-      await this.fake('pointerup', ...spot);
-    } else await this.capture();
+      return;
+    }
+    await this.slide(...spot);
+    await this.page.waitForTimeout(40);
+    if ((await this.view()).target !== id) return;
+    if (this.brokenMouse) return this.fake('pointerdown', ...spot);
+    await this.page.mouse.down();
+    await this.page.mouse.up();
   }
   /** Metres covered in half a second of heading for somewhere, running or not. */
   async pace(running: boolean, towards: { x: number; z: number }) {
@@ -272,6 +251,14 @@ class Tab {
     else if (running) await this.page.keyboard.up('Shift');
     return (Math.hypot(c.x - b.x, c.z - b.z) / (u - t)) * 1000;
   }
+  /** How much of a colour there is on the minimap. */
+  dots = (rgb: number[]) => this.page.evaluate((want) => {
+    const c = document.querySelector<HTMLCanvasElement>('.minimap')!;
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (want.every((v, k) => Math.abs(d[i + k] - v) < 14) && d[i + 3] > 240) n++;
+    return n;
+  }, rgb);
   /** Fails if a panel leaves the screen or covers another. */
   async tidy(where: string) {
     const bad = await this.page.evaluate(() => {
@@ -361,29 +348,30 @@ async function mixedRoom(chrome: Browser, safari: Browser) {
   const running = await b.pace(true, { x: 10, z: 3.6 });
   assert.ok(running > walking * 1.4, `Shift runs (${walking.toFixed(1)} → ${running.toFixed(1)} m/s)`);
   assert.ok(await b.page.locator('.stamina:not(.full)').count(), 'running uses up the bar');
-  const red = await b.page.evaluate(() => {
-    const c = document.querySelector<HTMLCanvasElement>('.minimap')!;
-    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
-    let n = 0;
-    for (let i = 0; i < d.length; i += 4) if (d[i] > 235 && Math.abs(d[i + 1] - 106) < 14 && Math.abs(d[i + 2] - 74) < 14 && d[i + 3] > 240) n++;
-    return n;
-  });
-  assert.ok(red > 8, 'the detective is on the minimap');
+  assert.ok((await b.dots([255, 106, 74])) > 8, 'the detective is on the minimap');
+  assert.ok((await b.dots([127, 227, 161])) > 8, 'and so are friends');
+  assert.equal(await det.dots([127, 227, 161]), 0, 'but the detective is not shown any');
   await b.shot('sprint');
   say('mixed', `${b.name} ran at ${running.toFixed(1)} m/s with Shift; the detective shows on the minimap`);
 
   // Goofing off: everybody sees the face, and the detective gets a marker.
-  await b.rested();
-  // From the front, to see the face.
-  const posing = await b.view();
-  await b.face(posing.entities.find((e) => e.id === posing.me)!.h + Math.PI);
-  await b.page.waitForTimeout(250);
-  await b.page.keyboard.press('Space');
-  // Labels on the map have no size of their own, so "visible" does not apply to them.
-  await det.page.locator('.label.alert').first().waitFor({ state: 'attached', timeout: 3000 });
-  await b.shot('goof');
-  await det.shot('goof-alert');
-  assert.ok(await b.has(/for cheek/), 'goofing off on purpose pays');
+  let paid = false;
+  // The giggles may strike by themselves just before the key does.
+  for (let i = 0; i < 3 && !paid; i++) {
+    await b.rested();
+    // From the front, to see the face.
+    const posing = await b.view();
+    await b.face(posing.entities.find((e) => e.id === posing.me)!.h + Math.PI);
+    await b.page.waitForTimeout(250);
+    await b.page.keyboard.press('Space');
+    // Labels on the map have no size of their own, so "visible" does not apply to them.
+    await det.page.locator('.label.alert').first().waitFor({ state: 'attached', timeout: 3000 });
+    await b.sees(/for cheek|cracked up/, 3000);
+    paid = await b.has(/for cheek/);
+    await b.shot('goof');
+    await det.shot('goof-alert');
+  }
+  assert.ok(paid, 'goofing off on purpose pays');
   assert.ok((await a.page.locator('.label.alert').count()) === 0, 'only the detective gets the marker');
   say('mixed', `${b.name} goofed off and the detective was alerted`);
 
@@ -690,7 +678,7 @@ async function schoolRoom(chrome: Browser) {
   say('school', `${b.name} let ${a.name} out, who walked away`);
 }
 
-/** The museum: looking around with a captured mouse, first person, and a chase through the arches. */
+/** The museum: looking around with the mouse, first person, and a chase through the arches. */
 async function museumRoom(chrome: Browser) {
   const tabs = await Promise.all([Tab.open(chrome, 'Uma'), Tab.open(chrome, 'Gus'), Tab.phone(chrome, 'Lin', 390, 760)]);
   const code = await tabs[0].create();
@@ -711,12 +699,15 @@ async function museumRoom(chrome: Browser) {
   assert.equal((await det.view()).map, 'museum');
   const { jail } = worldOf('museum');
   const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
+  const plain = (await det.view()).looking || (await det.view()).captured;
+  assert.ok(!plain && (await det.view()).above, 'the detective looks down from above, with an ordinary cursor');
   const self = async (t: Tab) => { const v = await t.view(); return at(v.me!)(v); };
 
   // Whoever is at a computer tries out the mouse.
   const [a, b] = [...under].sort((p, q) => Number(!!p.fingers) - Number(!!q.fingers));
   await a.walk(() => ({ x: 0, z: 13 }), 1.5);
-  assert.ok(await a.capture(), 'a click hands over the mouse');
+  assert.ok((await a.view()).captured, 'a key hands over the mouse');
+  await a.nudge(0, 0);
   const before = await a.view();
   await a.nudge(200, 0);
   const turned = wrap((await a.view()).yaw - before.yaw);
@@ -724,6 +715,14 @@ async function museumRoom(chrome: Browser) {
   await a.nudge(0, 50);
   assert.ok((await a.view()).pitch > before.pitch + 0.05, 'moving it down looks down');
   await a.nudge(0, -50);
+  await a.page.keyboard.press('Escape');
+  await a.sees('to look around');
+  const freed = await a.view();
+  await a.nudge(-150, 0);
+  assert.deepEqual([(await a.view()).yaw, freed.captured], [freed.yaw, false], 'Escape gives the cursor back');
+  await a.page.mouse.click(640, 420);
+  await a.sees('free the cursor');
+  assert.ok((await a.view()).looking, 'a click returns to looking around');
   for (const yaw of [-1.9, -1.2]) {
     // Brushing past somebody nudges people sideways, so only a walk with nobody in the way counts.
     let way: number | null = null;
@@ -811,7 +810,7 @@ async function museumRoom(chrome: Browser) {
 const flags = ['--use-angle=default', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
 /** Nobody else around: walking about, hiding from the computer and looking for it. Then hiding from it together. */
 async function soloRoom(chrome: Browser) {
-  const [me, phone] = await Promise.all([Tab.open(chrome, 'Ada'), Tab.phone(chrome, 'Bo', 390, 760)]);
+  const [me, phone] = await Promise.all([Tab.open(chrome, 'Ada', true), Tab.phone(chrome, 'Bo', 390, 760)]);
   const [code] = await Promise.all([me.create(), phone.create()]);
   await Promise.all([me, phone].map((t) => t.tidy('alone in the lobby')));
   await me.shot('solo-lobby');
@@ -820,6 +819,23 @@ async function soloRoom(chrome: Browser) {
   await Promise.all([me, phone].map((t) => t.sees('have a look around')));
   await phone.crowded();
   await phone.shot('solo-briefing-phone');
+  // This browser keeps the mouse to itself, so the camera follows the cursor.
+  await me.nudge(0, 0);
+  const start = await me.view();
+  assert.deepEqual([start.looking, start.captured], [true, false]);
+  await me.nudge(250, 0);
+  const turned = wrap((await me.view()).yaw - start.yaw);
+  assert.ok(Math.abs(turned - 250 * 0.0024) < 0.02, `the camera follows the cursor without a click (${turned.toFixed(2)})`);
+  await me.page.mouse.move(1278, 420);
+  const side = (await me.view()).yaw;
+  await me.page.waitForTimeout(400);
+  const further = wrap((await me.view()).yaw - side);
+  assert.ok(further > 0.4 && further < 2, `and keeps turning at the side of the window (${further.toFixed(2)})`);
+  await me.page.mouse.move(640, 420);
+  const rest = (await me.view()).yaw;
+  await me.page.waitForTimeout(200);
+  assert.equal((await me.view()).yaw, rest, 'but not in the middle');
+  say('solo', `${me.name} looked around without clicking, in a browser that keeps the mouse to itself`);
   await runErrand(me);
   await Promise.all([me, phone].map((t) => t.tidy('alone in a round')));
   say('solo', `${me.name} explored alone and finished an errand`);
@@ -868,6 +884,22 @@ async function soloRoom(chrome: Browser) {
   await me.sees('3 computer players are getting into character');
   await me.sees('The case');
   await me.crowded();
+  // Down one vent and up another.
+  const { vents } = worldOf('museum');
+  await me.walk(() => vents[3], 0.8);
+  await me.sees(/Vent to/);
+  await me.tidy('at a vent');
+  const there = vents.indexOf(vents.find((v) => v.name === 'the old bones')!);
+  const pixel = await me.page.evaluate(([x, z]) => (window as unknown as { blendin: { project(x: number, y: number, z: number): number[] } }).blendin.project(x, 0, z), [vents[there].x, vents[there].z] as const);
+  const [cx, cy] = [Math.max(330, Math.min(950, pixel[0])), Math.max(230, Math.min(560, pixel[1]))];
+  await me.page.mouse.move(cx, cy);
+  await me.sees(`Vent to ${vents[there].name}`);
+  await me.shot('vent');
+  await me.page.keyboard.press('e');
+  await me.sees(/Vent again in/, 3000);
+  const landed = await me.view();
+  assert.ok(Math.hypot(at(landed.me!)(landed).x - vents[there].x, at(landed.me!)(landed).z - vents[there].z) < 0.5, 'comes out where they pointed');
+  say('solo', `${me.name} crawled through a vent`);
   const hunt = (app.rooms.get(third) as unknown as { round: Round }).round;
   const hiders = [...hunt.parts.values()].filter((p) => p.computer);
   assert.equal(hiders.length, 3);

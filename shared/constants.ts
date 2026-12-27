@@ -19,6 +19,11 @@ export const TAG_RANGE = 3;
 export const TAG_LENIENCY = 0.8;
 export const TAG_COOLDOWN = 1;
 
+/** Detectives get about through vents: from this near, in this many seconds, and then not again for this many. */
+export const VENT_RANGE = 1.4;
+export const VENT_SECONDS = 1.2;
+export const VENT_COOLDOWN = 5;
+
 /** Goofing off: seconds of clowning, then of running away, then until it can be done again. */
 export const GOOF_SECONDS = 1.5;
 export const SPRINT_SECONDS = 2.4;

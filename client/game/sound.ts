@@ -113,6 +113,12 @@ class Sound {
   locked = () => { this.hiss(0, 0.25, 0.5, 300, 0.8); this.tone(98, 0, 0.4, 0.5, 'square', 0.7); this.tone(330, 0.16, 0.5, 0.18, 'square', 0.98); };
   /** The school bell. */
   jailbreak = () => { for (let i = 0; i < 14; i++) this.tone(i % 2 ? 1480 : 1245, i * 0.055, 0.09, 0.26, 'square'); };
+  /** The lid of a vent, from up close (1) or barely to be heard. */
+  vent = (near: number) => {
+    this.hiss(0, 0.12, 0.6 * near, 2400, 3);
+    [740, 1130, 1690].forEach((f, i) => this.tone(f, i * 0.012, 0.34 - i * 0.07, 0.22 * near, 'square', 0.97));
+    this.tone(120, 0.05, 0.25, 0.5 * near, 'triangle', 0.6);
+  };
   objective = () => [659, 831, 988].forEach((f, i) => this.tone(f, i * 0.07, 0.28, 0.32, 'sine'));
   wrong = () => { this.tone(233, 0, 0.3, 0.4, 'sawtooth', 0.8); this.tone(165, 0.2, 0.5, 0.4, 'sawtooth', 0.7); };
   caught = () => {

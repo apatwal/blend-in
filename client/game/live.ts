@@ -24,7 +24,7 @@ export class Live {
   timeLeft = 0;
   /** Seconds until the giggles win, or -1 when they are switched off. */
   giggle = -1;
-  /** Seconds until goofing off is possible again. */
+  /** Seconds until goofing off is possible again, or for a detective using a vent. */
   rest = 0;
   /** 0 free, 1 being led to jail, 2 in jail. */
   custody: 0 | 1 | 2 = 0;
@@ -81,11 +81,11 @@ export class Live {
       this.pending = [];
       return;
     }
-    const [ack, x, z, h, stage, slot, t, armed, daze, goof, sprint, giggle, rest, , , stamina, winded] = self;
+    const [ack, x, z, h, stage, slot, t, armed, daze, goof, sprint, giggle, rest, , , stamina, winded, , exit] = self;
     this.giggle = giggle;
     this.rest = rest;
     const before = this.me;
-    const me: Body = { ...makeBody(x, z, h, speed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint, stamina, winded: winded === 1 };
+    const me: Body = { ...makeBody(x, z, h, speed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint, stamina, winded: winded === 1, exit };
     this.pending = this.pending.filter((p) => p.seq > ack);
     let last = { x, z };
     for (const p of this.pending) {
@@ -123,6 +123,8 @@ export class Live {
       if (this.pending.length > 90) this.pending.shift();
       this.prev = { x: this.me.x, z: this.me.z };
       stepBody(this.world, this.me, dir, run);
+      // Out of another vent: not a movement to draw.
+      if (Math.hypot(this.me.x - this.prev.x, this.me.z - this.prev.z) > 3) this.prev = { x: this.me.x, z: this.me.z };
     }
     const fade = Math.exp(-dt * 11);
     this.err.x *= fade;

@@ -108,6 +108,9 @@ export function createApp({ staticDir, corsOrigin, ...roomOptions }: AppOptions 
     socket.on('toLobby', () => room()?.toLobby(me()));
     socket.on('kick', (id) => room()?.kick(me(), id));
     socket.on('input', (seq, dir, press) => room()?.input(me(), seq, dir, press));
+    socket.on('vent', (to, cb) => {
+      if (typeof cb === 'function') cb(room()?.vent(me(), to) ?? { ok: false, error: 'You are not in a room.' });
+    });
     socket.on('tag', (entity, cb) => {
       if (typeof cb === 'function') cb(room()?.tag(me(), entity) ?? { ok: false, error: 'You are not in a room.' });
     });

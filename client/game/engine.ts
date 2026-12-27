@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DETECTIVE_SPEED, DT, STAMINA, TAG_RANGE } from '../../shared/constants';
+import { DETECTIVE_SPEED, DT, STAMINA, TAG_RANGE, VENT_RANGE, VENT_SECONDS } from '../../shared/constants';
 import { Act, kindInfo, type Slot } from '../../shared/map';
 import { worldOf, type MapId } from '../../shared/maps';
 import { Press, type GameEvent } from '../../shared/protocol';
@@ -11,6 +11,7 @@ import { getState, setState } from '../store';
 import { Rig } from './camera';
 import { Awake, controls, isTouch, Stick, watchInputKind } from './controls';
 import { Minimap, type Dot } from './minimap';
+import { Mouse } from './mouse';
 import { MuseumScenery } from './museum';
 import { People } from './people';
 import type { Scenery } from './scenery';
@@ -18,14 +19,23 @@ import { SchoolScenery } from './school';
 import { sound } from './sound';
 import { SquareScenery } from './square';
 
-/** Radians per pixel: a captured mouse, a dragged one, and a finger. */
-const MOUSE_SPEED = 0.0024;
-const DRAG_SPEED = 0.005;
+/** Radians per pixel of a finger. The mouse has its own. */
 const FINGER_SPEED = 0.0075;
 /** Vertical field of view, and the least the horizontal one may be: upright phones would otherwise see a sliver. */
 const FOV = 60;
 const LEAST_WIDE = 50;
+const NEAR = 0.1;
 const RAD = Math.PI / 180;
+/** Vents can be heard from this far away. */
+const VENT_NOISE = 18;
+/** Milliseconds that a detective's markers stay up. */
+const ALERT_TIME = 7000;
+/**
+ * A detective looks down on the place from the south-east, through a long lens: hardly any
+ * perspective, and no turning. Steep enough to see over walls. The span is how many metres fit
+ * on the screen from top to bottom.
+ */
+const ABOVE = { yaw: -Math.PI * 0.75, pitch: 0.92, fov: 26, span: 18, least: 9, most: 30 };
 /** Names over heads are readable from this far away. */
 const LABEL_RANGE = 14;
 const MOVE_KEYS: Record<string, [number, number]> = {
@@ -39,7 +49,7 @@ interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: n
 export class Engine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 400);
+  private readonly camera = new THREE.PerspectiveCamera(FOV, 1, NEAR, 400);
   /** What the player looks around with. */
   private readonly rig = new Rig();
   /** Built the first time each map is shown. */
@@ -68,12 +78,7 @@ export class Engine {
   private alerts: { x: number; z: number; at: number; text: string }[] = [];
   private readonly minimap = new Minimap();
   private minimapAt = 0;
-  private readonly mouse = { x: 0, y: 0, movedAt: -1e9 };
-  /** A mouse button held down on the scene, and how far it has been dragged. */
-  private drag: { x: number; y: number; far: number } | null = null;
-  /** Browsers may refuse to hand over the mouse, for example inside a frame. Dragging works regardless. */
-  private canCapture = true;
-  private releasedAt = -1e9;
+  private readonly mouse: Mouse;
   private targetId: number | null = null;
   private lockedId: number | null = null;
   private lockedAt = 0;
@@ -103,7 +108,7 @@ export class Engine {
   private readonly abort = new AbortController();
 
   constructor(private readonly host: HTMLElement, private readonly labelHost: HTMLElement, stickBase: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -156,34 +161,17 @@ export class Engine {
     controls.act = this.act;
     controls.goof = this.goof;
     controls.next = () => this.cycleTarget();
-    host.addEventListener('pointermove', (e) => {
-      if (isTouch(e)) return this.touchMove(e);
-      this.mouseMove(e);
-    }, { signal });
-    host.addEventListener('pointerdown', (e) => {
-      if (isTouch(e)) return this.touchStart(e);
-      if (!this.inRound) return;
-      if (this.captured) {
-        if (e.button === 0) this.act();
-        return;
-      }
-      this.drag = { x: e.clientX, y: e.clientY, far: 0 };
-      host.setPointerCapture(e.pointerId);
-    }, { signal });
-    host.addEventListener('pointerup', (e) => {
-      if (isTouch(e) || !this.drag) return;
-      const { far } = this.drag;
-      this.drag = null;
-      if (far > 5 || e.button !== 0) return;
-      if (this.canCapture) this.capture();
-      else if (this.hunting) this.tryTag(this.pick());
-    }, { signal });
-    document.addEventListener('pointerlockchange', () => {
-      if (!this.captured) this.releasedAt = performance.now();
-      this.lockedId = null;
-      setState({ captured: this.captured });
-    }, { signal });
-    document.addEventListener('pointerlockerror', this.refused, { signal });
+    controls.vent = this.vent;
+    this.mouse = new Mouse(host, signal);
+    this.mouse.onLook = (right, down) => this.rig.look(right, down);
+    this.mouse.onPoint = () => { this.lockedId = null; };
+    this.mouse.onClick = () => {
+      // A click on nobody is not a guess at whoever happens to be nearest.
+      if (this.hunting) this.tryTag(this.pointedAt());
+      else this.act();
+    };
+    host.addEventListener('pointermove', (e) => { if (isTouch(e)) this.touchMove(e); }, { signal });
+    host.addEventListener('pointerdown', (e) => { if (isTouch(e)) this.touchStart(e); }, { signal });
     host.addEventListener('pointerup', (e) => this.touchEnd(e, true), { signal });
     host.addEventListener('pointercancel', (e) => this.touchEnd(e, false), { signal });
     host.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
@@ -212,7 +200,6 @@ export class Engine {
   private readonly extrasOutfit = Math.floor(Math.random() * 6);
 
   dispose() {
-    this.release();
     this.abort.abort();
     cancelAnimationFrame(this.raf);
     onGameEvent.delete(this.onEvent);
@@ -227,6 +214,14 @@ export class Engine {
     const p = getState().room?.phase;
     return p === 'countdown' || p === 'playing';
   }
+  /** Detectives see the place from above. */
+  private get above() {
+    return this.inRound && getState().role.role === 'detective';
+  }
+  /** The way that "up" on the screen, or straight ahead, points in the world. */
+  private get heading() {
+    return this.above ? ABOVE.yaw : this.rig.yaw;
+  }
   private get hunting() {
     const s = getState();
     return s.room?.phase === 'playing' && s.role.role === 'detective';
@@ -237,49 +232,17 @@ export class Engine {
   private onKey = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return;
     if (!this.inRound) return;
+    if (e.code === 'Escape') return this.mouse.free();
     if (e.code in MOVE_KEYS || e.code === 'Space' || e.code === 'Tab') e.preventDefault();
     if (e.repeat) return;
     this.keys.add(e.code);
-    if (e.code === 'KeyE' || (e.code === 'Space' && this.hunting)) this.act();
+    if (e.code in MOVE_KEYS || ['Space', 'Tab', 'KeyE', 'KeyQ', 'KeyV'].includes(e.code)) this.mouse.grab();
+    if (e.code === 'KeyE' && this.ventTo !== null) this.vent();
+    else if (e.code === 'KeyE' || (e.code === 'Space' && this.hunting)) this.act();
     else if (e.code === 'Space') this.goof();
     if ((e.code === 'KeyQ' || e.code === 'Tab') && this.hunting) this.cycleTarget();
-    if (e.code === 'KeyV') this.rig.toggle();
+    if (e.code === 'KeyV' && !this.above) this.rig.toggle();
   };
-
-  private get captured() {
-    return document.pointerLockElement === this.host;
-  }
-  /** Asks the browser for the mouse. Escape gives it back. */
-  private capture() {
-    try {
-      // Some browsers answer with a promise, others only with events.
-      const asked = this.host.requestPointerLock() as Promise<void> | undefined;
-      asked?.catch(this.refused);
-    } catch {
-      this.refused();
-    }
-  }
-  private refused = () => {
-    // Asking again right after Escape is refused too, but only for a moment.
-    if (performance.now() - this.releasedAt > 2000) this.canCapture = false;
-  };
-  private release() {
-    if (this.captured) document.exitPointerLock();
-  }
-  private mouseMove(e: PointerEvent) {
-    if (this.captured) {
-      // Now and then a browser reports one enormous jump.
-      const clean = (d: number) => (Math.abs(d) > 300 ? 0 : d) * MOUSE_SPEED;
-      this.rig.look(clean(e.movementX), clean(e.movementY));
-      return;
-    }
-    Object.assign(this.mouse, { x: e.clientX, y: e.clientY, movedAt: performance.now() });
-    this.lockedId = null;
-    if (!this.drag) return;
-    const [dx, dy] = [e.clientX - this.drag.x, e.clientY - this.drag.y];
-    this.drag = { x: e.clientX, y: e.clientY, far: this.drag.far + Math.hypot(dx, dy) };
-    this.rig.look(dx * DRAG_SPEED, dy * DRAG_SPEED);
-  }
 
   /** What E, Space or the on-screen button does. */
   private act = () => {
@@ -288,6 +251,12 @@ export class Engine {
       this.pressed = Press.Interact;
       if (getState().prompt) sound.interact();
     }
+  };
+
+  /** The vent that the one underfoot would lead to, if any. */
+  private ventTo: number | null = null;
+  private vent = () => {
+    if (this.ventTo !== null) void actions.vent(this.ventTo);
   };
 
   private goof = () => {
@@ -319,7 +288,7 @@ export class Engine {
     if (e.pointerId === this.stick.pointer) return this.stick.move(e.clientX, e.clientY);
     const f = this.fingers.get(e.pointerId);
     if (!f) return;
-    if (this.fingers.size === 1) this.rig.look((e.clientX - f.x) * FINGER_SPEED, (e.clientY - f.y) * FINGER_SPEED);
+    if (this.fingers.size === 1 && !this.above) this.rig.look((e.clientX - f.x) * FINGER_SPEED, (e.clientY - f.y) * FINGER_SPEED);
     f.x = e.clientX;
     f.y = e.clientY;
     const now = this.spread();
@@ -345,15 +314,16 @@ export class Engine {
     const [a, b] = [...this.fingers.values()];
     return b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
   }
+  private span = ABOVE.span;
   private zoomBy(factor: number) {
-    this.rig.zoomBy(factor);
+    if (this.above) this.span = Math.max(ABOVE.least, Math.min(ABOVE.most, this.span * factor));
+    else this.rig.zoomBy(factor);
   }
 
   /** Fingers are blunt, so a tap only marks somebody. Tagging them takes the button. */
   private mark(x: number, y: number) {
     if (!this.hunting) return;
-    Object.assign(this.mouse, { x, y });
-    const id = this.pick(46);
+    const id = this.pick(x, y, 46);
     if (id === null) return;
     this.lockedId = id;
     this.lockedAt = performance.now();
@@ -380,7 +350,7 @@ export class Engine {
       if (!right && !ahead) return 0;
       angle = Math.atan2(Math.sign(right), Math.sign(ahead));
     }
-    return dirOf(this.rig.yaw + angle);
+    return dirOf(this.heading + angle);
   }
 
   private resize = () => {
@@ -389,7 +359,6 @@ export class Engine {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.sharpness));
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
-    this.camera.fov = Math.min(86, Math.max(FOV, (2 * Math.atan(Math.tan((LEAST_WIDE / 2) * RAD) / this.camera.aspect)) / RAD));
   };
 
   /** Upper limit on pixel density. Lowered step by step on devices that cannot keep up. */
@@ -430,17 +399,21 @@ export class Engine {
     const me = this.myself;
     return me ? this.taggable().filter((e) => this.world.sees(me.x, me.z, e.x, e.z)) : [];
   }
-  /** The character under the mouse or finger. `blunt` is how many pixels off still counts. */
-  private pick(blunt = 14, range = 30): number | null {
+  /** The character under a detective's mouse. */
+  private pointedAt(): number | null {
+    const at = this.mouse.pointer;
+    return at ? this.pick(at.x, at.y, 10) : null;
+  }
+  /** The character at a spot on the screen. `blunt` is how many pixels off still counts. */
+  private pick(atX: number, atY: number, blunt: number): number | null {
     let best: number | null = null;
     let bestScore = Infinity;
-    for (const e of this.suspects()) {
-      if (this.distance(e.id) > range) continue;
+    for (const e of this.taggable()) {
       const [x, y, depth] = this.project(e.x, 0.85, e.z);
       if (depth <= 0) continue;
       /** Pixels to a metre, over there. */
       const scale = this.host.clientHeight / (2 * depth * Math.tan((this.camera.fov / 2) * RAD));
-      const off = Math.hypot((x - this.mouse.x) / (scale * 0.42 + blunt), (y - this.mouse.y) / (scale * 0.95 + blunt));
+      const off = Math.hypot((x - atX) / (scale * 0.42 + blunt), (y - atY) / (scale * 0.95 + blunt));
       // Of two people in line, the one in front.
       const score = off + depth * 0.03;
       if (off < 1 && score < bestScore) {
@@ -456,24 +429,20 @@ export class Engine {
     const i = near.findIndex((e) => e.id === this.targetId);
     this.lockedId = near[(i + 1) % near.length].id;
     this.lockedAt = -1e9;
-    this.mouse.movedAt = -1e9;
     sound.click();
   }
   private updateTarget(now: number) {
     let id: number | null = null;
     if (this.hunting) {
       if (this.lockedId !== null && (this.distance(this.lockedId) < TAG_RANGE + 1 || now - this.lockedAt < 1500)) id = this.lockedId;
-      else if (this.captured) {
-        Object.assign(this.mouse, { x: this.host.clientWidth / 2, y: this.host.clientHeight / 2 });
-        id = this.pick(10, TAG_RANGE + 1.5);
-      } else if (now - this.mouse.movedAt < 2500) id = this.pick();
+      else if (now - (this.mouse.pointer?.since ?? -1e9) < 2500) id = this.pointedAt();
       const me = this.myself;
       if (id === null && me) {
-        // Nobody in particular: whoever is nearest, and preferably in view.
+        // Nobody in particular: whoever is nearest, and preferably in front.
         let best = TAG_RANGE;
         for (const e of this.suspects()) {
           const d = Math.hypot(e.x - me.x, e.z - me.z);
-          const ahead = ((e.x - me.x) * Math.cos(this.rig.yaw) + (e.z - me.z) * Math.sin(this.rig.yaw)) / (d || 1);
+          const ahead = ((e.x - me.x) * Math.cos(me.h) + (e.z - me.z) * Math.sin(me.h)) / (d || 1);
           const score = d * (1.5 - ahead * 0.5);
           if (d < TAG_RANGE && score < best) {
             best = score;
@@ -485,7 +454,8 @@ export class Engine {
     this.targetId = id;
     const e = id === null ? undefined : this.entities.find((x) => x.id === id);
     this.ring.visible = this.arrow.visible = !!e;
-    const state = !e ? 'none' : this.distance(e.id) <= TAG_RANGE ? 'ready' : 'far';
+    const me = this.myself;
+    const state = !e || !me ? 'none' : this.distance(e.id) > TAG_RANGE ? 'far' : this.world.sees(me.x, me.z, e.x, e.z) ? 'ready' : 'walled';
     if (e) {
       this.ring.position.set(e.x, 0.12, e.z);
       this.ring.scale.setScalar(1 + Math.sin(now * 0.008) * 0.05);
@@ -507,6 +477,16 @@ export class Engine {
     if (e.type === 'escape') {
       this.burst(e.x, e.z, 50, ['#ffb52e', '#fff3d9', '#9fe0b8']);
       if (getState().role.role === 'detective') this.alerts.push({ x: e.x, z: e.z, at: performance.now(), text: e.how === 'slipped' ? 'They slipped away!' : 'Jailbreak!' });
+    }
+    if (e.type === 'vent') {
+      // Both lids rattle. Whoever is near the second one has a moment to look innocent.
+      [e.from, e.to].forEach((i, late) => setTimeout(() => {
+        const at = this.world.vents[i];
+        const me = this.myself;
+        const near = me ? 1 - Math.hypot(me.x - at.x, me.z - at.z) / VENT_NOISE : 0.3;
+        if (near > 0) sound.vent(near);
+        this.burst(at.x, at.z, 16, ['#aab4bf', '#d8d2c4', '#8b95a1']);
+      }, late * VENT_SECONDS * 350));
     }
     if (e.type !== 'tag') return;
     const t = this.entities.find((x) => x.id === e.entity);
@@ -554,9 +534,16 @@ export class Engine {
     v.applyMatrix4(this.camera.projectionMatrix);
     return [(v.x * 0.5 + 0.5) * this.host.clientWidth, (-v.y * 0.5 + 0.5) * this.host.clientHeight, depth];
   }
+  /** The spot on the ground under a page pixel. */
+  private ground(x: number, y: number): { x: number; z: number } {
+    const from = this.camera.position;
+    v.set((x / this.host.clientWidth) * 2 - 1, 1 - (y / this.host.clientHeight) * 2, 0.5).unproject(this.camera).sub(from);
+    const k = -from.y / v.y;
+    return { x: from.x + v.x * k, z: from.z + v.z * k };
+  }
   /** Whether a label over somebody's head should show: close by, and not through a wall. */
   private legible(e: EntityState): boolean {
-    if (getState().role.role === 'spectator') return true;
+    if (getState().role.role !== 'undercover') return true;
     const { x, z } = this.camera.position;
     return Math.hypot(e.x - x, e.z - z) < LABEL_RANGE && this.world.sees(x, z, e.x, e.z);
   }
@@ -639,11 +626,13 @@ export class Engine {
     }
 
     if (!this.inRound && this.stick.pointer !== null) this.stick.end();
-    if (!this.inRound) {
-      this.fingers.clear();
-      this.drag = null;
-      // The menus need the cursor back.
-      this.release();
+    if (!this.inRound) this.fingers.clear();
+    this.mouse.want(!this.inRound ? null : this.above ? 'point' : 'look');
+    this.rig.look(this.mouse.drift(dt), 0);
+    const { looking } = this.mouse;
+    if (looking !== s.looking) {
+      setState({ looking });
+      this.host.classList.toggle('looking', looking);
     }
     this.awake.want(isLive);
 
@@ -669,11 +658,13 @@ export class Engine {
     this.moveCamera(dt, now, list);
     // Somebody standing right where the camera is would fill the screen with the back of their head.
     const { x: cx, y: cy, z: cz } = this.camera.position;
-    const drawn = list.filter((e) => (e.id === this.following ? !this.rig.inside : cy > 2 || Math.hypot(e.x - cx, e.z - cz) > 0.45));
+    const drawn = list.filter((e) => (e.id === this.following ? this.above || !this.rig.inside : cy > 2 || Math.hypot(e.x - cx, e.z - cz) > 0.45));
     const detectives = new Set(isLive ? room.round!.detectives.map((d) => d.entity) : []);
-    this.crowd.draw(drawn.filter((e) => !detectives.has(e.id)), now / 1000, dt);
+    // From above, walls hide whoever is right behind them.
+    const { above } = this;
+    this.crowd.draw(drawn.filter((e) => !detectives.has(e.id)), now / 1000, dt, above);
     this.sleuth.setOutfit(0, this.map);
-    this.sleuth.draw(drawn.filter((e) => detectives.has(e.id)), now / 1000, dt);
+    this.sleuth.draw(drawn.filter((e) => detectives.has(e.id)), now / 1000, dt, above);
 
     const left = phase === 'playing' ? live.timeLeft / room!.settings.duration : phase === 'reveal' ? 0.12 : 1;
     this.scenery.animate(now / 1000, Math.min(1, left));
@@ -734,9 +725,14 @@ export class Engine {
       const k = far || !rig.length ? 1 : 1 - Math.exp(-dt * 20);
       this.free.x += (me.x - this.free.x) * k;
       this.free.z += (me.z - this.free.z) * k;
-      rig.follow(camera, this.world, this.free.x, this.free.z, dt);
+      if (this.above) {
+        // Upright phones would otherwise show a sliver of the place.
+        const span = this.span * Math.max(1, (0.76 * h) / w);
+        rig.aim(camera, this.free.x, 0.6, this.free.z, span / 2 / Math.tan((ABOVE.fov / 2) * RAD), ABOVE.yaw, ABOVE.pitch);
+      } else rig.follow(camera, this.world, this.free.x, this.free.z, dt);
       focus.set(this.free.x, 1.4, this.free.z);
-      Object.assign(pose, { distance: rig.length, yaw: rig.yaw, pitch: rig.pitch });
+      // Where the camera sets off from when the results come in.
+      Object.assign(pose, this.above ? { distance: this.span / 2 / Math.tan((FOV / 2) * RAD), yaw: ABOVE.yaw, pitch: ABOVE.pitch } : { distance: rig.length, yaw: rig.yaw, pitch: rig.pitch });
     } else {
       this.following = null;
       let to = { x: 0, y: 0, z: 0, distance: 51, yaw: now * 0.00005, pitch: 0.72 };
@@ -775,6 +771,9 @@ export class Engine {
     const slide = 1 - Math.exp(-dt * 3);
     this.shift += (shift - this.shift) * slide;
     this.raise += (raise - this.raise) * slide;
+    // From far away, the depth buffer has none to spare for what is right in front.
+    camera.near = this.above ? 6 : NEAR;
+    camera.fov = this.above ? ABOVE.fov : Math.min(86, Math.max(FOV, (2 * Math.atan(Math.tan((LEAST_WIDE / 2) * RAD) / camera.aspect)) / RAD));
     camera.setViewOffset(w, h, -this.shift * w, this.raise * h, w, h);
     camera.updateMatrixWorld();
   }
@@ -829,6 +828,7 @@ export class Engine {
     this.reach.visible = false;
     let prompt = null as ReturnType<typeof getState>['prompt'];
     let progress = null as ReturnType<typeof getState>['progress'];
+    let vent = null as ReturnType<typeof getState>['vent'];
 
     if (phase === 'reveal' && reveal) {
       // Names come off one by one as the camera gets there.
@@ -881,15 +881,19 @@ export class Engine {
         }
       }
       // The detective is told where it happened. By the time they get there, the clown has moved on.
-      this.alerts = this.alerts.filter((a) => now - a.at < 4000);
+      this.alerts = this.alerts.filter((a) => now - a.at < ALERT_TIME);
       if (role.role !== 'undercover' && phase === 'playing') {
         for (const a of this.alerts) this.label(`g${a.at}`, a.text, 'alert', a.x, 2.2, a.z, true);
       }
-      if (me && role.role === 'detective' && phase === 'playing') {
+      if (me && role.role === 'detective' && phase === 'playing' && live.me?.stage === Stage.Free) {
         this.reach.visible = true;
         this.reach.position.set(me.x, 0.1, me.z);
+        vent = this.chooseVent(me);
       }
     }
+    if (!vent) this.ventTo = null;
+    const was = getState().vent;
+    if (vent?.to !== was?.to || vent?.wait !== was?.wait || vent?.towing !== was?.towing) setState({ vent });
     const s = getState();
     if (prompt?.label !== s.prompt?.label || prompt?.onList !== s.prompt?.onList || prompt?.rescue !== s.prompt?.rescue) setState({ prompt });
     const custody = { state: live.custody, slip: Math.ceil(live.slip) };
@@ -904,6 +908,22 @@ export class Engine {
   }
   private readonly marks = new Map<string, number>();
 
+  /** At a vent, points out all the others. It goes to the one in the direction of the mouse, or else the way they face. */
+  private chooseVent(me: EntityState): ReturnType<typeof getState>['vent'] {
+    const { vents } = this.world;
+    const here = vents.findIndex((v) => Math.hypot(v.x - me.x, v.z - me.z) < VENT_RANGE);
+    if (here < 0) return null;
+    const at = this.mouse.pointer && this.ground(this.mouse.pointer.x, this.mouse.pointer.y);
+    const way = at && Math.hypot(at.x - me.x, at.z - me.z) > 1 ? Math.atan2(at.z - me.z, at.x - me.x) : me.h;
+    const off = (i: number) => Math.abs(wrap(Math.atan2(vents[i].z - me.z, vents[i].x - me.x) - way));
+    const to = vents.map((_, i) => i).filter((i) => i !== here).reduce((a, b) => (off(b) < off(a) ? b : a));
+    // A detective's `slip` is that of whoever they have in tow.
+    const state = { to: vents[to].name, wait: Math.ceil(live.rest), towing: live.slip > 0 };
+    this.ventTo = state.wait || state.towing ? null : to;
+    if (this.ventTo !== null) vents.forEach((v, i) => { if (i !== here) this.label(`v${i}`, v.name.replace('the ', ''), i === to ? 'vent on' : 'vent', v.x, 0.9, v.z, true); });
+    return state;
+  }
+
   /** Points free players at the jail when there is somebody to rescue, and the detective when there is somebody to deliver. */
   private jailSigns(role: string) {
     const { jail } = this.world;
@@ -915,13 +935,14 @@ export class Engine {
     if (role === 'undercover' && inside && !live.custody) this.label('jail', `Free ${inside === 1 ? prisoners.find((p) => p.jailed)!.name : `${inside} friends`}`, 'deliver', x, 2.2, z, true);
   }
 
-  /** Shows the viewer themselves, the detectives, and places. Undercover friends are never on it. */
+  /** Shows the viewer themselves, the detectives, and places. Undercover players also see each other. */
   private updateMinimap(now: number, list: EntityState[]) {
     const canvas = controls.minimap;
     const { room, role } = getState();
     if (!canvas || !room?.round || now - this.minimapAt < 50) return;
     this.minimapAt = now;
     const dots: Dot[] = [];
+    this.world.vents.forEach((v, i) => dots.push({ x: v.x, z: v.z, kind: i === this.ventTo ? 'exit' : 'vent' }));
     dots.push({ ...this.world.jail.door, kind: 'jail' });
     if (role.role === 'undercover' && !live.custody) {
       for (const o of role.objectives) {
@@ -930,12 +951,16 @@ export class Engine {
       }
     }
     if (role.role !== 'undercover') for (const a of this.alerts) dots.push({ x: a.x, z: a.z, kind: 'alert' });
+    for (const id of role.friends) {
+      const e = list.find((x) => x.id === id);
+      if (e) dots.push({ x: e.x, z: e.z, kind: 'friend' });
+    }
     for (const d of room.round.detectives) {
       const e = d.entity === role.entity ? undefined : list.find((x) => x.id === d.entity);
       if (e) dots.push({ x: e.x, z: e.z, kind: 'detective' });
     }
     const me = role.entity === null ? undefined : list.find((e) => e.id === role.entity);
-    if (me) dots.push({ x: me.x, z: me.z, kind: 'me', facing: this.rig.yaw });
+    if (me) dots.push({ x: me.x, z: me.z, kind: 'me', facing: this.above ? me.h : this.rig.yaw });
     this.minimap.draw(canvas, this.world, dots, now);
   }
 
@@ -952,9 +977,11 @@ export class Engine {
       me: role.entity,
       map: this.map,
       zoom: this.rig.length,
-      yaw: this.rig.yaw,
+      yaw: this.heading,
+      above: this.above,
       pitch: this.rig.pitch,
-      captured: this.captured,
+      captured: this.mouse.captured,
+      looking: this.mouse.looking,
       target: this.targetId,
       rest: live.rest,
       entities: this.entities.map((e) => ({ ...e, screen: this.project(e.x, 0.85, e.z).slice(0, 2) })),

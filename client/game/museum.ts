@@ -46,7 +46,8 @@ const jitter = (color: string, amount: number) => new THREE.Color(color).offsetH
 function face(k: Kit, room: Room, x: number, w: number, z: number, d: number) {
   k.box(w, TOP, d, room.wall, x, 0, z);
   const out = Math.sign(z) * 0.03;
-  k.box(w, 0.26, d + 0.02, C.white, x, 0, z + out).box(w, 0.16, d + 0.05, C.white, x, TOP - 0.16, z + out);
+  // The coping sticks out a little on top as well, for those who look from above.
+  k.box(w, 0.26, d + 0.02, C.white, x, 0, z + out).box(w, 0.18, d + 0.05, C.white, x, TOP - 0.16, z + out);
 }
 
 /** Splits a stretch of wall where one room ends and the next begins. */
@@ -92,7 +93,7 @@ function shell(k: Kit, glow: Kit, roof: Kit, lights: Kit) {
       const c = (a + b) / 2;
       const [x, z] = [[c, -HALF + 1], [-HALF + 1, -c], [-c, HALF - 1], [HALF - 1, c]][side];
       const room = roomAt(x, z);
-      k.box(b - a + 0.02, TOP, 0.5, room.wall, c, 0, -HALF - 0.25).box(b - a, 0.26, 0.06, C.white, c, 0, -HALF + 0.02).box(b - a, 0.16, 0.1, C.white, c, TOP - 0.16, -HALF + 0.03);
+      k.box(b - a + 0.02, TOP, 0.5, room.wall, c, 0, -HALF - 0.25).box(b - a, 0.26, 0.06, C.white, c, 0, -HALF + 0.02).box(b - a, 0.18, 0.1, C.white, c, TOP - 0.16, -HALF + 0.03);
     }
     k.box(HALF * 2 + 1.4, 0.4, 0.8, C.stone, 0, TOP, -HALF - 0.35);
   }

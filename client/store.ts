@@ -32,22 +32,24 @@ export interface AppState {
   stamina: { level: number; winded: boolean };
   /** Whole seconds until loitering opens the jail, or -1. */
   camp: number;
+  /** The vent the detective is standing at: where it would take them, and what is in the way of that. */
+  vent: { to: string; wait: number; towing: boolean } | null;
   /** The character the detective would tag. */
-  target: 'none' | 'far' | 'ready';
+  target: 'none' | 'far' | 'walled' | 'ready';
   muted: boolean;
-  /** The mouse belongs to the game: moving it looks around. */
-  captured: boolean;
+  /** Moving the mouse looks around, and a click acts. */
+  looking: boolean;
   /** Show on-screen controls. */
   touch: boolean;
   /** Which player the end-of-round camera is showing. */
   spotlight: string | null;
 }
 
-export const NO_ROLE: PrivateRole = { role: 'spectator', entity: null, objectives: [] };
+export const NO_ROLE: PrivateRole = { role: 'spectator', entity: null, objectives: [], friends: [] };
 
 let state: AppState = {
   link: 'connecting', resuming: false, seat: null, room: null, role: NO_ROLE, reveal: null, toasts: [], message: '',
-  timeLeft: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, stamina: { level: 1, winded: false }, camp: -1, target: 'none', muted: false, captured: false, touch: false, spotlight: null,
+  timeLeft: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, stamina: { level: 1, winded: false }, camp: -1, vent: null, target: 'none', muted: false, looking: false, touch: false, spotlight: null,
 };
 const listeners = new Set<() => void>();
 

@@ -106,6 +106,13 @@ for (let v = -18; v <= 20; v += 4) {
   if (v > -18) p.box('hedge', HALF - 0.3, v, 0.8, 3.7);
 }
 
+// --- Vents ---
+p.vent('the bookshop', -1.5, -12.5);
+p.vent('the toy shop', 17, -12.8);
+p.vent('the cinema', -12.5, 2.5);
+p.vent('the chess tables', -7.6, 15.4);
+p.vent('the duck pond', 17.6, 19.6);
+
 export const square = new World('square', 'Town Square', HALF, p, { x: 0, z: 5 }, {
   name: 'the bandstand',
   keeper: 'the bandleader',

@@ -14,6 +14,7 @@ export const Act = {
   Cheer: 11,
   Goof: 12,
   Run: 13,
+  Vent: 14,
 } as const;
 export type Act = (typeof Act)[keyof typeof Act];
 
@@ -101,6 +102,14 @@ export interface Slot {
   pz: number;
   /** Facing, radians: direction (cos h, sin h) in the (x, z) plane. */
   h: number;
+}
+
+/** One end of the crawlspace that detectives use. They all lead to each other. */
+export interface Vent {
+  /** Where it comes out, in the middle of a sentence. */
+  name: string;
+  x: number;
+  z: number;
 }
 
 /** Which model to draw. Each map's scenery knows its own set. */

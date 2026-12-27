@@ -179,7 +179,7 @@ export function Lobby() {
         <div>
           <h2>If you’re undercover</h2>
           <p>You look exactly like every NPC. Run your four errands, dawdle, look bored. Last until the clock runs out.</p>
-          <p>Get caught and it’s off to {jail.name}. A friend at the door can let everybody out.</p>
+          <p>Get caught and it’s off to {jail.name}. A friend at the door can let everybody out.{settings.minimap && ' Your friends are green on your map.'}</p>
           <p>Goof off for points, then run and vanish. {settings.giggles > 0 && <> Hold it in too long and it comes out by itself.{settings.calm && ' Errands calm you down.'}</>}</p>
           {touch
             ? <p className="keys">Drag on the left to walk and on the right to look around. The big button does the errand.</p>
@@ -187,12 +187,13 @@ export function Lobby() {
         </div>
         <div>
           <h2>If you’re the detective</h2>
-          <p>Somebody out there is walking a little too purposefully. Get close and tag them, but not through a wall. Tag an innocent NPC and you lose a guess.</p>
+          <p>You see it all from above, and somebody out there is walking a little too purposefully. Get close and tag them, but not through a wall. Tag an innocent NPC and you lose a guess.</p>
           <p>Walk your catch to {jail.name} within {TOW_SECONDS} seconds or they slip away. Hold everybody at once to win.{settings.camping > 0 && ` Hang around the door for ${settings.camping} seconds and ${jail.keeper} lets them all out.`}</p>
           <p>NPCs never goof off. When you hear a boing, follow the marker.</p>
+          <p>Floor vents take you across the map in a second. Stand on one, {touch ? 'face another and press Vent' : <>point at another and press <kbd>E</kbd></>}. Not with a prisoner.</p>
           {touch
-            ? <p className="keys">Drag on the left to walk and on the right to look around. Tap somebody to mark them, then press Tag.</p>
-            : <p className="keys"><kbd>WASD</kbd> walk {settings.sprint && <><kbd>Shift</kbd> run </>}<kbd>Mouse</kbd> look around <kbd>Click</kbd> or <kbd>Space</kbd> tag <kbd>Q</kbd> switch target</p>}
+            ? <p className="keys">Drag on the left to walk. Tap somebody to mark them, then press Tag.</p>
+            : <p className="keys"><kbd>WASD</kbd> walk {settings.sprint && <><kbd>Shift</kbd> run </>}<kbd>Click</kbd> somebody to tag them <kbd>Space</kbd> tag the marked one <kbd>Q</kbd> switch <kbd>E</kbd> vent <kbd>Wheel</kbd> zoom</p>}
         </div>
       </div>
     </section>

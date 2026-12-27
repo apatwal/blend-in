@@ -3,7 +3,7 @@ import type { World } from '../../shared/world';
 export interface Dot {
   x: number;
   z: number;
-  kind: 'me' | 'detective' | 'errand' | 'jail' | 'alert';
+  kind: 'me' | 'detective' | 'friend' | 'errand' | 'jail' | 'vent' | 'exit' | 'alert';
   /** Which way the viewer is looking. */
   facing?: number;
 }
@@ -61,6 +61,10 @@ export class Minimap {
           disc(4.6, '#2b1a26');
           disc(3.5, '#ff6a4a');
           break;
+        case 'friend':
+          disc(4.2, '#2b1a26');
+          disc(3.1, '#7fe3a1');
+          break;
         case 'me':
           disc(4.6, '#2b1a26');
           disc(3.5, '#fffdf5');
@@ -69,6 +73,15 @@ export class Minimap {
           disc(3 + beat * 9, `rgba(255, 125, 153, ${0.8 * (1 - beat)})`);
           disc(2.6, '#ff7d99');
           break;
+        case 'vent':
+        case 'exit': {
+          const r = (d.kind === 'exit' ? 3.6 : 2.6) * u;
+          g.fillStyle = '#2b1a26';
+          g.fillRect(x - r - u, y - r - u, (r + u) * 2, (r + u) * 2);
+          g.fillStyle = d.kind === 'exit' ? '#ffb52e' : '#aab4bf';
+          for (const o of [-1, 0, 1]) g.fillRect(x - r, y + o * r * 0.8 - r * 0.24, r * 2, r * 0.48);
+          break;
+        }
         case 'errand':
         case 'jail': {
           const r = (d.kind === 'jail' ? 4 : 2.9) * u;

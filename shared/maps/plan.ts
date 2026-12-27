@@ -1,4 +1,4 @@
-import { TALL, type Block, type Collider, type Kind, type Prop, type PropType, type Slot } from '../map';
+import { TALL, type Block, type Collider, type Kind, type Prop, type PropType, type Slot, type Vent } from '../map';
 
 export const EAST = 0;
 export const SOUTH = Math.PI / 2;
@@ -18,6 +18,7 @@ export class Plan {
   readonly blocks: Block[] = [];
   readonly colliders: Collider[] = [];
   readonly slots: Slot[] = [];
+  readonly vents: Vent[] = [];
 
   /** `ceiling` is how high the walls go. Doorways are either square or round at the top. */
   constructor(readonly ceiling = Infinity, private readonly doorway: 'lintel' | 'arch' = 'lintel') {}
@@ -63,6 +64,10 @@ export class Plan {
   round(type: PropType, x: number, z: number, r: number) {
     this.prop(type, x, z, r * 2, r * 2);
     this.colliders.push({ x, z, r });
+  }
+  /** A grate in the floor. People walk right over it; only detectives know how to open one. */
+  vent(name: string, x: number, z: number) {
+    this.vents.push({ name, x, z });
   }
   slot(kind: Kind, x: number, z: number, h: number, px = x, pz = z) {
     this.slots.push({ id: this.slots.length, kind, x, z, h, px, pz });

@@ -156,6 +156,8 @@ export class Room {
     const prisoner = part.custody !== null;
     round.abandon(player.id);
     this.event({ type: 'notice', text: part.detective ? `${player.name}, a detective, left the round.` : prisoner ? `${player.name} left.` : `${player.name} left. Their character is now a genuine NPC.` });
+    // Whoever they were hiding with has one friend fewer in the crowd.
+    if (!part.detective) for (const p of this.players) this.sendRole(p);
     this.settleRound();
   }
 
@@ -265,6 +267,7 @@ export class Room {
       if (victim) this.sendRole(victim);
       this.stale = true;
     };
+    round.onVent = (from, to) => this.event({ type: 'vent', from, to });
     this.round = round;
     this.lastReveal = null;
     for (const p of this.players) {
@@ -300,6 +303,11 @@ export class Room {
     this.settleRound();
     this.broadcast();
     return { ok: true };
+  }
+
+  vent(playerId: string, to: number): Result {
+    const r = this.round?.vent(playerId, to) ?? { error: 'The round is not running.' };
+    return 'error' in r ? { ok: false, error: r.error } : { ok: true };
   }
 
   /** Publishes the results once the round has ended. */
@@ -354,9 +362,9 @@ export class Room {
 
   private sendRole(player: Player) {
     const part = this.round?.parts.get(player.id);
-    let role: PrivateRole = { role: 'spectator', entity: null, objectives: [] };
+    let role: PrivateRole = { role: 'spectator', entity: null, objectives: [], friends: [] };
     if (part && !part.left) {
-      role = { role: part.detective ? 'detective' : 'undercover', entity: part.entity, objectives: part.objectives };
+      role = { role: part.detective ? 'detective' : 'undercover', entity: part.entity, objectives: part.objectives, friends: this.round!.friendsOf(part) };
     }
     player.socket?.emit('role', role);
   }

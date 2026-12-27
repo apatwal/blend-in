@@ -91,19 +91,19 @@ Rooms live in memory. Restarting the server ends every game in progress. Run a s
 
 | On a computer | Undercover | Detective |
 |---|---|---|
-| Look around | Click, then move the mouse. `Esc` frees it. Dragging works too | The same |
+| View | From behind your character. Move the mouse to look around. `Esc` gives you the cursor back, and a click or any key returns to the game | From above, with the roofs off |
 | Walk | `WASD` or arrow keys | `WASD` or arrow keys |
-| Act | `E` to sit, order, feed ducks… | Click or `Space` to tag the marked character: the one in the crosshair, or else the nearest |
-| Also | `Space` to goof off | `Q` to switch between people nearby |
+| Act | `E` to sit, order, feed ducks… | Click somebody to tag them, or `Space` for the marked one: whoever you point at, or else the nearest |
+| Also | `Space` to goof off | `Q` to switch between people nearby, `E` to use a vent |
 | Run | Hold `Shift` | Hold `Shift` |
-| Zoom | Mouse wheel, or `V` for first person | Mouse wheel, or `V` for first person |
+| Zoom | Mouse wheel, or `V` for first person | Mouse wheel |
 
 | On a phone | Undercover | Detective |
 |---|---|---|
-| Look around | Drag anywhere on the right | Drag anywhere on the right |
+| Look around | Drag anywhere on the right | You see it from above |
 | Walk | Drag anywhere on the left | Drag anywhere on the left |
 | Act | **Do it** | Tap a character to mark them, then **Tag** |
-| Also | **Goof** | **Next** to switch between people nearby |
+| Also | **Goof** | **Next** to switch between people nearby, **Vent** on a vent |
 | Run | Hold **Run** | Hold **Run** |
 | Zoom | Pinch | Pinch |
 
@@ -125,7 +125,13 @@ Phones work upright or sideways. Sideways shows more of what is around you.
 
 **Running.** Everybody has a sprint bar that lasts 3 seconds and refills in 12. NPCs break into a run now and then too, so running doesn't prove anything.
 
-**Minimap.** Shows you and which way you are looking, the detectives and your errands. North is always up. It never shows other undercover players.
+**Minimap.** Shows you and which way you are looking, the detectives, the vents and the jail. North is always up.
+
+Undercover players also see their errands and, in green, each other.
+
+**From above.** Detectives look down on the map, and whoever is behind a wall shows as a silhouette. They still can't tag through walls.
+
+**Vents.** Every map has five grates in the floor. A detective standing on one points at another, presses `E`, and climbs out there about a second later. Then it takes 5 seconds before the next. There is no room for a prisoner. Everybody nearby hears both lids, and the second one rattles before the detective is out. The computer detective doesn't use them.
 
 ### Maps
 
@@ -163,7 +169,7 @@ The host can change all of this in the lobby, and everything beyond the basics c
 | Giggles after | 15–90 s, or never | Shorter |
 | Errands calm giggles | On or off | Off |
 | Sprinting | On or off | |
-| Minimap | On or off | Off |
+| Minimap | On or off | |
 | Jail camping limit | 15–60 s, or none | None |
 
 | Points | |

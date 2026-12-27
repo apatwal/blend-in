@@ -116,21 +116,28 @@ function Action() {
   const target = useApp((s) => s.target);
   const touch = useApp((s) => s.touch);
   const custody = useApp((s) => s.custody);
-  const captured = useApp((s) => s.captured);
-  const look = captured ? <><kbd>Esc</kbd> free the mouse</> : <><kbd>Click</kbd> to look around</>;
+  const looking = useApp((s) => s.looking);
+  const vent = useApp((s) => s.vent);
+  const look = looking ? <><kbd>Mouse</kbd> look</> : <><kbd>Click</kbd> to look around</>;
+  const free = looking && <> · <kbd>Esc</kbd> free the cursor</>;
   if (role === 'detective') {
+    const crawl = vent && !vent.wait && !vent.towing && <>{!touch && <kbd>E</kbd>} Vent to {vent.to}</>;
+    if (vent && target !== 'ready') {
+      return <p className={`prompt ${crawl ? 'hot' : 'cold'}`}>{crawl || (vent.towing ? 'No room in the vent for two' : `Vent again in ${vent.wait}s`)}</p>;
+    }
     if (target === 'none') {
       return touch
-        ? <p className="hint">Left thumb walks, right thumb looks · tap somebody to mark them</p>
-        : <p className="hint">{look} · <kbd>WASD</kbd> walk · {captured ? <kbd>Click</kbd> : <kbd>Space</kbd>} tag · <kbd>Q</kbd> switch target</p>;
+        ? <p className="hint">Drag on the left to walk · tap somebody to mark them · pinch to zoom</p>
+        : <p className="hint"><kbd>WASD</kbd> walk · <kbd>Click</kbd> somebody to tag them · <kbd>Space</kbd> tag the marked one · <kbd>Q</kbd> switch</p>;
     }
     if (target === 'far') return <p className="prompt cold">Too far away</p>;
-    return touch ? null : <p className="prompt hot">{captured ? <kbd>Click</kbd> : <kbd>Space</kbd>} Tag this one</p>;
+    if (target === 'walled') return <p className="prompt cold">There’s a wall in the way</p>;
+    return touch ? null : <p className="prompt hot"><kbd>Space</kbd> Tag this one{crawl && <em>{crawl}</em>}</p>;
   }
   if (role === 'spectator') {
     return touch
       ? <p className="hint">You’re watching. Left thumb moves, right thumb turns · pinch to zoom</p>
-      : <p className="hint">You’re watching. {look} · <kbd>WASD</kbd> move · scroll to zoom</p>;
+      : <p className="hint">You’re watching. {look} · <kbd>WASD</kbd> move · scroll to zoom{free}</p>;
   }
   if (progress) {
     return (
@@ -146,7 +153,7 @@ function Action() {
   if (prompt) return <p className={`prompt ${prompt.onList || prompt.rescue ? 'hot' : ''}`}>{!touch && <kbd>E</kbd>} {prompt.label}{prompt.rescue ? <em>rescue</em> : prompt.onList && <em>on your list</em>}</p>;
   return touch
     ? <p className="hint">Left thumb walks, right thumb looks · pinch to zoom</p>
-    : <p className="hint">{look} · <kbd>WASD</kbd> walk · <kbd>E</kbd> use things · <kbd>Space</kbd> goof off</p>;
+    : <p className="hint">{look} · <kbd>WASD</kbd> walk · <kbd>E</kbd> use things · <kbd>Space</kbd> goof off{free}</p>;
 }
 
 /** Fires on touch-down. The click handler only serves assistive tech, which sends clicks without a pointer. */
@@ -181,6 +188,7 @@ function Pad() {
   const target = useApp((s) => s.target);
   const rest = useApp((s) => s.giggle.rest);
   const custody = useApp((s) => s.custody.state);
+  const vent = useApp((s) => !!s.vent && !s.vent.wait && !s.vent.towing);
   if (custody === 1) return null;
   const run = sprint && phase !== 'reveal' && <RunButton />;
   if (role === 'undercover') {
@@ -189,7 +197,7 @@ function Pad() {
   if (role === 'detective' && phase === 'playing') {
     return (
       <div className="pad">
-        <div className="side">{run}<button className="next" {...press(() => controls.next())}>Next</button></div>
+        <div className="side">{run}{vent ? <button className="next vent" {...press(() => controls.vent())}>Vent</button> : <button className="next" {...press(() => controls.next())}>Next</button>}</div>
         <button className={`act tag ${target === 'ready' ? '' : 'idle'}`} {...press(() => controls.act())}>Tag</button>
       </div>
     );
@@ -210,7 +218,6 @@ export function Hud() {
   const names = round.detectives.map((d) => [...players, ...round.computers].find((p) => p.id === d.id)?.name).filter((n) => n !== undefined);
   const partners = round.detectives.filter((d) => d.id !== me).map((d) => players.find((p) => p.id === d.id)?.name).filter((n) => n !== undefined);
   const several = round.detectives.length > 1;
-  const aiming = useApp((s) => s.captured && s.role.role === 'detective');
   // A button that disappears mid-press never sends its release.
   useEffect(() => () => { controls.run = false; }, []);
 
@@ -226,7 +233,6 @@ export function Hud() {
   }
   return (
     <div className={`hud ${touch ? 'touch' : ''}`}>
-      {aiming && <i className="crosshair" aria-hidden />}
       <div className={`timer ${phase === 'playing' && time <= 15 ? 'late' : ''}`} role="timer">
         <small>{phase === 'countdown' ? (!names.length ? 'Round starts in' : several ? 'Detectives arrive in' : 'Detective arrives in') : `Round ${round.number}`}</small>
         <b>{phase === 'countdown' ? time : clock(time)}</b>

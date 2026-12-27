@@ -123,6 +123,7 @@ socket.on('event', (e) => {
   for (const f of onGameEvent) f(e);
   if (e.type === 'notice') toast(e.text);
   else if (e.type === 'goof') sound.goof(getState().role.role === 'detective');
+  else if (e.type === 'vent') return;
   else if (e.type === 'jailed') {
     toast(`${joinNames(e.names)} ${e.names.length > 1 ? 'are' : 'is'} in ${jail().name}.`);
     sound.locked();
@@ -196,6 +197,10 @@ export const actions = {
   },
   toLobby: () => socket.emit('toLobby'),
   kick: (id: string) => socket.emit('kick', id),
+  async vent(to: number) {
+    const r = await request((cb) => socket.emit('vent', to, cb));
+    if (!r.ok) toast(r.error, 'bad');
+  },
   async tag(entity: number) {
     const r = await request((cb) => socket.emit('tag', entity, cb));
     if (!r.ok) toast(r.error, 'bad');

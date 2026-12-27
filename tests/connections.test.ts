@@ -20,7 +20,7 @@ describe('connections', () => {
     const late = new Client('Late');
     await late.join(list[0].seat.code);
     await until(() => late.snap?.entities.length, 'spectator view');
-    expect(late.role).toEqual({ role: 'spectator', entity: null, objectives: [] });
+    expect(late.role).toEqual({ role: 'spectator', entity: null, objectives: [], friends: [] });
     expect(late.self).toBeNull();
     expect(await new Client('Thief').resume({ ...lost.seat, token: 'nope' })).toMatchObject({ ok: false });
     expect(await new Client(lost.name).resume(lost.seat, false)).toMatchObject({ ok: false });
@@ -34,6 +34,8 @@ describe('connections', () => {
     under[0].sock.disconnect();
     await until(() => det.room.round!.undercoverLeft === 1, 'character to be released');
     expect(det.events.some((e) => e.type === 'notice' && e.text.includes('genuine NPC'))).toBe(true);
+    // A genuine NPC is nobody's friend.
+    expect(under[1].role.friends).toEqual([]);
     det.sock.disconnect();
     await until(() => under[1].reveal, 'round to be called off');
     expect(under[1].reveal).toMatchObject({ outcome: 'cancelled', reason: 'detective-left' });

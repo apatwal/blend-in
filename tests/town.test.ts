@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DETECTIVE_SPEED, DT, HEADINGS, INTERACT_RANGE, MAX_PLAYERS, TICK_RATE, TOW_SECONDS } from '../shared/constants';
+import { CAMP_RANGE, DETECTIVE_SPEED, DT, HEADINGS, INTERACT_RANGE, MAX_PLAYERS, TICK_RATE, TOW_SECONDS } from '../shared/constants';
 import { Act } from '../shared/map';
 import { MAP_IDS, WORLDS, worldOf } from '../shared/maps';
 import { DIR_ANGLE, dirOf, makeBody, Stage, stepBody, visibleAct, wrap } from '../shared/sim';
@@ -247,6 +247,20 @@ describe.each(MAP_IDS)('the crowd: %s', (id) => {
     expect(Math.max(...distances)).toBeLessThanOrEqual(INTERACT_RANGE);
     expect(distances.filter((d) => d > 0.5).length / distances.length).toBeGreaterThan(0.25);
   });
+});
+
+it.each(MAP_IDS)('has vents that are worth it, and come out in the open: %s', (id) => {
+  const world = WORLDS[id];
+  expect(world.vents.length).toBeGreaterThanOrEqual(5);
+  expect(new Set(world.vents.map((v) => v.name)).size).toBe(world.vents.length);
+  for (const v of world.vents) {
+    expect(world.isFree(v.x, v.z, 0.8), v.name).toBe(true);
+    expect(world.nav.isReachable(v.x, v.z), v.name).toBe(true);
+    // Not a way to guard the jail, nor on top of an errand.
+    expect(Math.hypot(v.x - world.jail.door.x, v.z - world.jail.door.z), v.name).toBeGreaterThan(CAMP_RANGE);
+    for (const s of world.slots) expect(Math.hypot(v.x - s.x, v.z - s.z), `${v.name}, ${s.kind}`).toBeGreaterThan(1);
+    for (const w of world.vents) if (w !== v) expect(Math.hypot(v.x - w.x, v.z - w.z), `${v.name} and ${w.name}`).toBeGreaterThan(9);
+  }
 });
 
 it.each(MAP_IDS)('locks people up in a place nobody can walk into or out of: %s', (id) => {
