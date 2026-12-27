@@ -1,8 +1,10 @@
 # Blend In
 
-A multiplayer party game for the browser. One player is the detective. Everyone else hides in a town square, a school or a museum full of identical NPCs, runs a few errands, and tries to look like nobody in particular.
+A multiplayer party game for the browser. One player is the detective, watching from above. Everyone else hides in a town square, a school or a museum full of identical NPCs, runs a few errands, and tries to look like nobody in particular.
 
-Friends join with a link, on a computer or a phone. There is nothing to install and no account to make.
+**Play it at <https://blend-in-game.onrender.com>.** If nobody has been there for a while, it takes about a minute to wake up.
+
+Friends join with a link, on a computer or a phone, up to 11 in a room. There is nothing to install and no account to make. You can also play alone against the computer, on either side.
 
 ## Play on your own computer
 
@@ -91,7 +93,7 @@ Rooms live in memory. Restarting the server ends every game in progress. Run a s
 
 | On a computer | Undercover | Detective |
 |---|---|---|
-| View | From behind your character. Move the mouse to look around. `Esc` gives you the cursor back, and a click or any key returns to the game | From above, with the roofs off |
+| View | From behind your character. Move the mouse to look around. `Esc` gives you the cursor back, and a click or any game key returns to the game | From above, with the roofs off |
 | Walk | `WASD` or arrow keys | `WASD` or arrow keys |
 | Act | `E` to sit, order, feed ducks… | Click somebody to tag them, or `Space` for the marked one: whoever you point at, or else the nearest |
 | Also | `Space` to goof off | `Q` to switch between people nearby, `E` to use a vent |
@@ -121,13 +123,13 @@ Phones work upright or sideways. Sideways shows more of what is around you.
 - A friend who is still free can let everybody out by pressing `E` at the door. NPCs peek in at that door too, so standing there proves nothing.
 - If detectives hang around the door for more than 30 seconds in total while somebody is inside, everyone is let out. Staying away winds the clock back down.
 
-**Goofing off.** Undercover players can jump about and pull a face for points, more if the detective is close. The detective hears it and gets a marker where it happened. The joker then has a couple of seconds of sprinting to get away and look ordinary again. NPCs never do this. Anyone who holds it in for about 45 seconds gets the giggles and does it anyway, for no points. Finishing an errand knocks the giggles bar down by half.
+**Goofing off.** Undercover players can jump about and pull a face for points, more if the detective is close. The detective hears it and gets a marker where it happened, which stays for 7 seconds. The joker then has a couple of seconds of sprinting to get away and look ordinary again. NPCs never do this. Anyone who holds it in for about 45 seconds gets the giggles and does it anyway, for no points. Finishing an errand knocks the giggles bar down by half.
 
 **Running.** Everybody has a sprint bar that lasts 3 seconds and refills in 12. NPCs break into a run now and then too, so running doesn't prove anything.
 
 **Minimap.** Shows you and which way you are looking, the detectives, the vents and the jail. North is always up.
 
-Undercover players also see their errands and, in green, each other.
+Undercover players also see their errands and, in green, each other. Detectives also see where somebody just goofed off.
 
 **From above.** Detectives look down on the map, and whoever is behind a wall shows as a silhouette. They still can't tag through walls.
 
@@ -193,17 +195,17 @@ client/   net.ts     connection and state
           ui/        React screens
 ```
 
-The server decides everything: positions, collisions, objectives, tags, the clock and scores. Clients send only "this direction", "run", "interact" and "goof off".
+The server decides everything: positions, collisions, objectives, tags, the clock and scores. During a round, clients send only "this direction", "run", "interact", "goof off", "tag this one" and "take this vent".
 
-**What network traffic gives away.** Every client gets the same snapshot, in which a character is an id, an activity, a facing and a position. Ids are shuffled every round, and the only person told which character is yours is you. Goofing off is a giveaway on purpose. A detective who modified their browser could keep following that character by its id until the round ends.
+**What network traffic gives away.** Every client gets the same snapshot, in which a character is an id, an activity, a facing and a position. A blindfolded detective gets one without the crowd. Ids are shuffled every round, and only you and the others undercover are told which character is yours. The detective's browser never gets that list. Goofing off is a giveaway on purpose. A detective who modified their browser could keep following that character by its id until the round ends.
 
 **Why movement doesn't give you away.** NPCs steer the way players do. Each has an imaginary camera that it turns in sweeps, like somebody with a mouse, and holds one of the same eight key directions relative to it. Walking speed, sprint bar and the "interact" button, with its range and timing, are the same too. Where a player is looking is never sent to anybody.
 
-**Why the camera stays indoors.** It hangs on a stick behind your head that gets shorter when a wall is in the way, so nobody can peek into the next room. Looking around is not policed by the server, which sends everybody all positions.
+**Why the camera stays indoors.** Undercover, it hangs on a stick behind your head that gets shorter when a wall is in the way, so nobody can peek into the next room. The detective's camera hangs high above the map instead, and the roofs come off for it. Neither is policed by the server, which sends everybody all positions.
 
 Your own character moves immediately and is corrected if the server disagrees. Everyone else is drawn 130 ms in the past so they glide between updates.
 
-**Adding a map** takes a layout in `shared/maps/` with a jail in it, an entry in `shared/maps/index.ts`, and a `Scenery` class in `client/game/` to draw it. Things too tall to see past are listed in `TALL` in `shared/map.ts`: cameras stop at them and detectives can't tag through them. The tests then check it by themselves: that everything is reachable, that no camera ends up inside a wall, that NPCs use all of it, that nobody gets stuck, and that nobody gets out of the jail.
+**Adding a map** takes a layout in `shared/maps/` with a jail and at least five vents in it, an entry in `shared/maps/index.ts`, and a `Scenery` class in `client/game/` to draw it. Things too tall to see past are listed in `TALL` in `shared/map.ts`: cameras stop at them and detectives can't tag through them. The tests then check it by themselves: that everything is reachable, that no camera ends up inside a wall, that NPCs use all of it, that nobody gets stuck, that nobody gets out of the jail, and that every vent comes out in the open.
 
 ## Tests
 
@@ -213,7 +215,9 @@ npm run test:e2e    # plays the built game in Chrome, WebKit and on emulated pho
 npm run typecheck
 ```
 
-The browser test needs Google Chrome and, once, `npx playwright install webkit`. Screenshots go to `test-results/`.
+The browser test plays six rooms at the same time, which is a lot for a small computer. To play only some of them, name them: `npm run test:e2e -- solo museum`. The rooms are `mixed`, `tabs`, `phones`, `school`, `museum` and `solo`.
+
+It needs Google Chrome and, once, `npx playwright install webkit`. Screenshots go to `test-results/`.
 
 ## Credits
 
