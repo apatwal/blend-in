@@ -109,11 +109,15 @@ Rooms live in memory. Restarting the server ends every game in progress. Run a s
 | Look around | Drag anywhere on the right | You see it from above |
 | Walk | Drag anywhere on the left | Drag anywhere on the left |
 | Act | **Do it** | Tap a character to mark them, then **Tag** |
-| Also | **Goof** | **Next** to switch between people nearby, **Vent** on a vent |
-| Run | Hold **Run** | Hold **Run** |
+| Also | **Goof**. The ring around it fills up with giggles | **Next** to switch between people nearby, **Vent** on a vent |
+| Run | Hold **Run**, and slide to look around meanwhile | Hold **Run** |
 | Zoom | Pinch | Pinch |
 
 Phones work upright or sideways. Sideways shows more of what is around you.
+
+To get rid of the browser's bars on Android or an iPad, press the button with the four corners. On an iPhone, choose **Share → Add to Home Screen** and start the game from there. Invite links still open in the browser on an iPhone, so join with the room code instead.
+
+Android phones also buzz when something happens to you. Swiping back during a round doesn't throw you out; press **Leave** for that.
 
 - The detective starts blindfolded for 8 seconds while everyone gets into character.
 - To tag somebody the detective has to be close, with no wall in between. A wrong guess costs one attempt, and that NPC is marked as cleared.
@@ -219,7 +223,7 @@ npm run test:e2e    # plays the built game in Chrome, WebKit and on emulated pho
 npm run typecheck
 ```
 
-The browser test plays six rooms at the same time, which is a lot for a small computer. To play only some of them, name them: `npm run test:e2e -- solo museum`. The rooms are `mixed`, `tabs`, `phones`, `school`, `museum` and `solo`.
+The browser test plays six rooms at the same time, which is a lot for a small computer. To play only some of them, name them: `npm run test:e2e -- solo museum`. The rooms are `mixed`, `tabs`, `phones`, `school`, `museum` and `solo`. After those comes `sizes`, which checks that everything fits on small phones, phones on their side and tablets.
 
 It needs Google Chrome and, once, `npx playwright install webkit`. Screenshots go to `test-results/`.
 

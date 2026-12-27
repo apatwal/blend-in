@@ -35,6 +35,11 @@ class Sound {
     if (this.ctx) this.out.gain.setTargetAtTime(m ? 0 : 0.5, this.ctx.currentTime, 0.03);
   }
 
+  /** Silence while a phone shows another app. Its browser would let the music stutter on. */
+  pause(on: boolean) {
+    if (this.ctx) void (on ? this.ctx.suspend() : this.ctx.resume());
+  }
+
   /** Thins the music out and speeds it up near the end of a round. */
   setTension(on: boolean) {
     this.tense = on;

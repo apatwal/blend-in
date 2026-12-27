@@ -6,10 +6,22 @@
     <meta name="description" content="A party game about acting like nobody in particular. One detective, a square full of strangers, and you." />
     <meta name="theme-color" content="#0f3d38" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- On a phone's home screen it opens without the browser's bars. -->
+    <link rel="manifest" href="/app.webmanifest" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Blend In" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Blend In</title>
+    <style>
+      /* Until the game has loaded and takes over. */
+      html { background: #4f7f7b; }
+      .loading { position: fixed; inset: 0; display: grid; place-items: center; font: 800 44px system-ui, sans-serif; letter-spacing: -.02em; color: #f7ecd4; animation: loading 1.4s infinite alternate ease-in-out; }
+      @keyframes loading { to { opacity: .45; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><p class="loading">Blend In</p></div>
     <script type="module" src="/client/main.tsx"></script>
   </body>
 </html>

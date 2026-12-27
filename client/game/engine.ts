@@ -7,9 +7,9 @@ import { DIR_ANGLE, dirOf, Stage, visibleAct, wrap, type Dir } from '../../share
 import type { EntityState } from '../../shared/snapshot';
 import { Town } from '../../shared/town';
 import { actions, live, onGameEvent } from '../net';
-import { getState, setState } from '../store';
+import { getState, learn, setState } from '../store';
 import { Rig } from './camera';
-import { Awake, controls, isTouch, Stick, watchInputKind } from './controls';
+import { Awake, buzz, controls, isTouch, Stick, watchInputKind } from './controls';
 import { Minimap, type Dot } from './minimap';
 import { Mouse } from './mouse';
 import { MuseumScenery } from './museum';
@@ -21,6 +21,10 @@ import { SquareScenery } from './square';
 
 /** Radians per pixel of a finger. The mouse has its own. */
 const FINGER_SPEED = 0.0075;
+/** Two fingers landing within this many milliseconds are a pinch. Any later, and each has a job of its own. */
+const TOGETHER = 220;
+/** Pixels a finger has to turn the camera before it counts as knowing how. */
+const TURNED = 60;
 /** Vertical field of view, and the least the horizontal one may be: upright phones would otherwise see a sliver. */
 const FOV = 60;
 const LEAST_WIDE = 50;
@@ -162,6 +166,7 @@ export class Engine {
     controls.goof = this.goof;
     controls.next = () => this.cycleTarget();
     controls.vent = this.vent;
+    controls.look = (right, down) => { if (!this.above) this.rig.look(right * FINGER_SPEED, down * FINGER_SPEED); };
     this.mouse = new Mouse(host, signal);
     this.mouse.onLook = (right, down) => this.rig.look(right, down);
     this.mouse.onPoint = () => { this.lockedId = null; };
@@ -174,6 +179,12 @@ export class Engine {
     host.addEventListener('pointerdown', (e) => { if (isTouch(e)) this.touchStart(e); }, { signal });
     host.addEventListener('pointerup', (e) => this.touchEnd(e, true), { signal });
     host.addEventListener('pointercancel', (e) => this.touchEnd(e, false), { signal });
+    // Walking starts near the edge of the screen, where iPhones would take it for "back".
+    host.addEventListener('touchstart', (e) => { if (this.inRound && e.cancelable) e.preventDefault(); }, { signal, passive: false });
+    document.addEventListener('visibilitychange', () => {
+      const hidden = document.visibilityState === 'hidden';
+      if (!hidden || getState().touch) sound.pause(hidden);
+    }, { signal });
     host.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
     host.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -268,31 +279,45 @@ export class Engine {
     if (!this.inRound) return;
     e.preventDefault();
     this.host.setPointerCapture(e.pointerId);
-    if (this.stick.pointer === null && !this.fingers.size && e.clientX < this.host.clientWidth * 0.55) {
+    const now = performance.now();
+    // The other thumb may be looking around already.
+    const [other, third] = this.fingers.values();
+    const free = !other || (!third && now - other.at > TOGETHER);
+    if (this.stick.pointer === null && free && e.clientX < this.host.clientWidth * 0.55) {
       this.stick.start(e.pointerId, e.clientX, e.clientY);
-      this.stickTap = { x: e.clientX, y: e.clientY, at: performance.now() };
+      this.stickTap = { x: e.clientX, y: e.clientY, at: now };
       return;
     }
-    if (this.stick.pointer !== null && !this.stick.engaged) {
+    if (this.stick.pointer !== null && !this.stick.engaged && (this.above || now - this.stickTap.at < TOGETHER)) {
       // A second finger before the first has gone anywhere: this is a pinch, not a walk.
       const { x, y, at } = this.stickTap;
       this.fingers.set(this.stick.pointer, { x, y, x0: x, y0: y, at });
       this.stick.end();
     }
-    this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: performance.now() });
+    this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: now });
     this.pinch = this.spread();
   }
   private stickTap = { x: 0, y: 0, at: 0 };
 
   private touchMove(e: PointerEvent) {
-    if (e.pointerId === this.stick.pointer) return this.stick.move(e.clientX, e.clientY);
+    if (e.pointerId === this.stick.pointer) {
+      this.stick.move(e.clientX, e.clientY);
+      if (this.stick.engaged) learn('walk');
+      return;
+    }
     const f = this.fingers.get(e.pointerId);
     if (!f) return;
-    if (this.fingers.size === 1 && !this.above) this.rig.look((e.clientX - f.x) * FINGER_SPEED, (e.clientY - f.y) * FINGER_SPEED);
+    if (this.fingers.size === 1 && !this.above) {
+      controls.look(e.clientX - f.x, e.clientY - f.y);
+      if (Math.abs(e.clientX - f.x0) > TURNED) learn('look');
+    }
     f.x = e.clientX;
     f.y = e.clientY;
     const now = this.spread();
-    if (now && this.pinch) this.zoomBy(this.pinch / now);
+    if (now && this.pinch) {
+      this.zoomBy(this.pinch / now);
+      learn('zoom');
+    }
     this.pinch = now;
   }
 
@@ -328,6 +353,8 @@ export class Engine {
     this.lockedId = id;
     this.lockedAt = performance.now();
     sound.click();
+    buzz(8);
+    learn('mark');
   }
 
   private get running() {
@@ -371,9 +398,11 @@ export class Engine {
     this.counted++;
     if (ms > 25) this.slow++;
     if (this.counted < 120) return;
-    if (this.slow > 70 && this.sharpness > 1) {
-      this.sharpness = Math.max(1, Math.min(this.sharpness, devicePixelRatio) - 0.35);
-      this.resize();
+    if (this.slow > 70) {
+      if (Math.min(this.sharpness, devicePixelRatio) > 1) {
+        this.sharpness = Math.max(1, Math.min(this.sharpness, devicePixelRatio) - 0.35);
+        this.resize();
+      } else this.renderer.shadowMap.autoUpdate = false;
     }
     this.counted = this.slow = 0;
   }
@@ -550,6 +579,22 @@ export class Engine {
   private label(key: string, text: string, kind: string, x: number, y: number, z: number, clamp = false) {
     let [px, py, depth] = this.project(x, y, z);
     if (depth <= 0 && !clamp) return;
+    let edge = false;
+    let point = 0;
+    if (clamp) {
+      const mx = kind === 'alert' || kind === 'deliver' ? Math.min(140, this.host.clientWidth * 0.36) : Math.min(80, this.host.clientWidth * 0.16);
+      const x0 = Math.max(mx, Math.min(this.host.clientWidth - mx, px));
+      const y0 = Math.max(60, Math.min(this.host.clientHeight - 60, py));
+      const spot = this.clear(x0, y0, mx);
+      // On a tiny screen there may be no room left. Errands are on the minimap as well.
+      if (!spot && kind === 'errand') return;
+      const [cx, cy] = spot ?? [x0, y0];
+      edge = Math.abs(cx - px) > 1 || Math.abs(cy - py) > 1;
+      if (edge) point = Math.atan2(py - cy, px - cx);
+      px = cx;
+      py = cy;
+    }
+    if (clamp || kind === 'you') this.placed.push({ x: px, y: py });
     let el = this.labels.get(key);
     if (!el) {
       el = document.createElement('div');
@@ -557,34 +602,35 @@ export class Engine {
       this.labels.set(key, el);
     }
     this.labelsUsed.add(key);
-    let edge = false;
-    if (clamp) {
-      const mx = kind === 'alert' || kind === 'deliver' ? Math.min(140, this.host.clientWidth * 0.36) : Math.min(80, this.host.clientWidth * 0.16);
-      let cx = Math.max(mx, Math.min(this.host.clientWidth - mx, px));
-      let cy = Math.max(60, Math.min(this.host.clientHeight - 60, py));
-      // Keep clear of the panels, leaving by the nearest side that faces the middle of the screen.
-      for (const p of this.panels) {
-        if (cx < p.left - mx || cx > p.right + mx || cy < p.top - 30 || cy > p.bottom + 30) continue;
-        const down = p.top < this.host.clientHeight / 2;
-        const toY = down ? p.bottom + 30 : p.top - 30;
-        const centred = Math.abs((p.left + p.right) / 2 - this.host.clientWidth / 2) < 40;
-        const toX = p.left < this.host.clientWidth / 2 ? p.right + mx : p.left - mx;
-        if (centred || Math.abs(toY - cy) < Math.abs(toX - cx)) cy = toY;
-        else cx = toX;
-      }
-      // Two errands in the same direction would print on top of each other.
-      const step = cy < this.host.clientHeight / 2 ? 27 : -27;
-      for (let i = 0; i < 4 && this.placed.some((p) => Math.abs(p.x - cx) < 105 && Math.abs(p.y - cy) < 26); i++) cy += step;
-      this.placed.push({ x: cx, y: cy });
-      edge = Math.abs(cx - px) > 1 || Math.abs(cy - py) > 1;
-      if (edge) el.style.setProperty('--point', `${Math.atan2(py - cy, px - cx)}rad`);
-      px = cx;
-      py = cy;
-    }
+    if (edge) el.style.setProperty('--point', `${point}rad`);
     const cls = `label ${kind}${edge ? ' edge' : ''}`;
     if (el.className !== cls) el.className = cls;
     if (el.textContent !== text) el.textContent = text;
     el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+  }
+  /** The nearest spot on the screen for a label where it covers no panel and no other label, if there is any. */
+  private clear(x: number, y: number, mx: number): [number, number] | null {
+    const [w, h] = [this.host.clientWidth, this.host.clientHeight];
+    const taken = [
+      ...this.panels.map((p) => ({ l: p.left - mx, r: p.right + mx, t: p.top - 30, b: p.bottom + 30 })),
+      ...this.placed.map((p) => ({ l: p.x - 105, r: p.x + 105, t: p.y - 26, b: p.y + 26 })),
+    ];
+    const free = (cx: number, cy: number) => !taken.some((o) => cx > o.l && cx < o.r && cy > o.t && cy < o.b);
+    if (free(x, y)) return [x, y];
+    // The nearest one always lies level with the side of something.
+    const xs = [x, ...taken.flatMap((o) => [o.l, o.r])].filter((cx) => cx >= mx && cx <= w - mx);
+    const ys = [y, ...taken.flatMap((o) => [o.t, o.b])].filter((cy) => cy >= 60 && cy <= h - 60);
+    let best: [number, number] | null = null;
+    let nearest = Infinity;
+    for (const cx of xs) {
+      for (const cy of ys) {
+        const d = Math.hypot(cx - x, cy - y);
+        if (d >= nearest || !free(cx, cy)) continue;
+        nearest = d;
+        best = [cx, cy];
+      }
+    }
+    return best;
   }
   private readonly placed: { x: number; y: number }[] = [];
   private panels: DOMRect[] = [];
@@ -592,7 +638,7 @@ export class Engine {
   private measurePanels(now: number) {
     if (now - this.panelsAt < 400) return;
     this.panelsAt = now;
-    this.panels = [...document.querySelectorAll('.hud .timer, .hud .card, .roster, .briefing, .action > *, .pad, .minimap, .stamina')].map((e) => e.getBoundingClientRect());
+    this.panels = [...document.querySelectorAll('.hud .timer, .hud .card, .roster, .briefing, .action > *, .pad, .steer.on .stick, .minimap, .stamina')].map((e) => e.getBoundingClientRect());
   }
   private sweepLabels() {
     for (const [key, el] of this.labels) {
@@ -679,9 +725,12 @@ export class Engine {
     this.updateSparks(dt);
     this.sweepLabels();
     this.updateMinimap(now, list);
+    // The last thing to save on: drawing the shadows takes a second look at the whole place.
+    if (!this.renderer.shadowMap.autoUpdate) this.renderer.shadowMap.needsUpdate = ++this.frames % 3 === 0;
     this.renderer.render(this.scene, this.camera);
   };
   private dusk = 0.42;
+  private frames = 0;
 
   private stroll(dt: number): EntityState[] {
     const t = this.extras;
@@ -705,8 +754,8 @@ export class Engine {
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
     const wide = w > 900;
-    // Results slide in from the side, or from below when there is no room at the side.
-    const sheet = w < h || w <= 640;
+    // Results slide in from the side, or from below on an upright phone. The stylesheet decides the same way.
+    const sheet = w <= 700 && h >= w;
     /** Where on screen the subject sits, so panels do not cover it: fractions from the centre. */
     let shift = 0;
     let raise = 0;
@@ -903,7 +952,10 @@ export class Engine {
     const camp = Math.ceil(live.camp);
     if (camp !== s.camp) setState({ camp });
     const giggle = { left: Math.ceil(live.giggle), rest: Math.ceil(live.rest) };
-    if (giggle.left !== s.giggle.left || giggle.rest !== s.giggle.rest) setState({ giggle });
+    if (giggle.left !== s.giggle.left || giggle.rest !== s.giggle.rest) {
+      if (phase === 'playing' && giggle.left > 0 && giggle.left <= 5 && giggle.left < s.giggle.left) buzz(15);
+      setState({ giggle });
+    }
     if (progress?.value !== s.progress?.value || progress?.label !== s.progress?.label) setState({ progress });
   }
   private readonly marks = new Map<string, number>();

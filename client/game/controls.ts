@@ -17,7 +17,15 @@ export const controls = {
   next: () => {},
   /** Crawl through the vent underfoot. */
   vent: () => {},
+  /** Turn the camera by this many pixels of a finger. */
+  look: (_right: number, _down: number) => {},
 };
+
+/** A short vibration, on phones that allow it. iPhones don't. Milliseconds on, or on and off by turns. */
+export function buzz(pattern: number | number[]) {
+  // Before the first touch it is refused, with a complaint in the console.
+  if (getState().touch && 'vibrate' in navigator && navigator.userActivation?.hasBeenActive) navigator.vibrate(pattern);
+}
 
 /** Fingers and pens. Anything unidentified is treated as a mouse. */
 export const isTouch = (e: PointerEvent) => e.pointerType === 'touch' || e.pointerType === 'pen';

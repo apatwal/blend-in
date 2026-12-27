@@ -2,6 +2,7 @@ import { io, type Socket } from 'socket.io-client';
 import { CODE_LENGTH, NAME_MAX, type Settings } from '../shared/constants';
 import { WORLDS } from '../shared/maps';
 import type { ClientToServer, GameEvent, PracticeRole, Result, Seat, ServerToClient } from '../shared/protocol';
+import { buzz } from './game/controls';
 import { Live } from './game/live';
 import { sound } from './game/sound';
 import { getState, NO_ROLE, setState, toast } from './store';
@@ -86,7 +87,10 @@ socket.on('room', (room) => {
   if (before && room.players.length > before.players.length) sound.join();
   if (before?.phase !== room.phase) {
     if (room.phase === 'countdown') sound.roundStart();
-    if (room.phase === 'playing' && before) sound.go();
+    if (room.phase === 'playing' && before) {
+      sound.go();
+      buzz(60);
+    }
   }
 });
 socket.on('role', (role) => {
@@ -105,11 +109,13 @@ socket.on('objective', (index) => {
   const { role } = getState();
   setState({ role: { ...role, objectives: role.objectives.map((o, i) => (i === index ? { ...o, done: true } : o)) } });
   sound.objective();
+  buzz([20, 50, 30]);
 });
 const jail = () => WORLDS[getState().room!.settings.map].jail;
 export const joinNames = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 socket.on('rescued', (points) => toast(`+${points} for the rescue. Now scatter!`, 'good'));
 socket.on('goofed', (points) => {
+  buzz([25, 40, 25, 40, 25]);
   toast(points ? `+${points} for cheek. Now run!` : 'You cracked up! Run!', points ? 'good' : 'bad');
 });
 socket.on('reveal', (reveal) => {
@@ -131,12 +137,15 @@ socket.on('event', (e) => {
     toast(e.how === 'rescued' ? `Jailbreak! ${joinNames(e.names)} got out!` : e.how === 'camped' ? `Too much hanging about, so ${jail().keeper} let ${joinNames(e.names)} out.` : `${joinNames(e.names)} slipped away!`, getState().role.role === 'detective' ? 'bad' : 'good');
     sound.jailbreak();
   } else if (e.hit) {
-    const { seat } = getState();
+    const { seat, role } = getState();
+    if (e.entity === role.entity) buzz([90, 60, 90, 60, 220]);
+    else if (e.by === seat?.playerId) buzz([30, 40, 90]);
     toast(e.by === seat?.playerId ? `You caught ${e.name}!` : `${e.name} was caught!`, 'good');
     sound.caught();
   } else {
     toast('Wrong! That was just an NPC.', 'bad');
     sound.wrong();
+    if (e.by === getState().seat?.playerId) buzz(160);
   }
 });
 socket.on('closed', (reason) => {

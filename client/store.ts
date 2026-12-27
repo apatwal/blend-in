@@ -43,13 +43,18 @@ export interface AppState {
   touch: boolean;
   /** Which player the end-of-round camera is showing. */
   spotlight: string | null;
+  /** Which touch controls this person has used before. Those are not explained again. */
+  learned: ReadonlySet<Lesson>;
 }
+export type Lesson = 'walk' | 'look' | 'mark' | 'zoom';
+const LEARNED_KEY = 'blendin.learned';
 
 export const NO_ROLE: PrivateRole = { role: 'spectator', entity: null, objectives: [], friends: [] };
 
 let state: AppState = {
   link: 'connecting', resuming: false, seat: null, room: null, role: NO_ROLE, reveal: null, toasts: [], message: '',
   timeLeft: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, stamina: { level: 1, winded: false }, camp: -1, vent: null, target: 'none', muted: false, looking: false, touch: false, spotlight: null,
+  learned: new Set((localStorage.getItem(LEARNED_KEY) ?? '').split(' ') as Lesson[]),
 };
 const listeners = new Set<() => void>();
 
@@ -64,6 +69,13 @@ const subscribe = (l: () => void) => {
 };
 export function useApp<T>(select: (s: AppState) => T): T {
   return useSyncExternalStore(subscribe, () => select(state));
+}
+
+export function learn(lesson: Lesson) {
+  if (state.learned.has(lesson)) return;
+  const learned = new Set([...state.learned, lesson]);
+  localStorage.setItem(LEARNED_KEY, [...learned].join(' ').trim());
+  setState({ learned });
 }
 
 let nextToast = 1;

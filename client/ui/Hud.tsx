@@ -1,9 +1,9 @@
-import { useEffect, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import { kindInfo } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
-import { controls } from '../game/controls';
+import { buzz, controls } from '../game/controls';
 import { joinNames } from '../net';
-import { useApp } from '../store';
+import { useApp, type Lesson } from '../store';
 import { clock } from './Lobby';
 
 const useJail = () => WORLDS[useApp((s) => s.room!.round!.map)].jail;
@@ -27,13 +27,16 @@ function Roster() {
   );
 }
 
+/** How far the giggles have built up, 0..1. */
+const useUrge = () => useApp((s) => (s.room!.settings.giggles && s.room!.phase === 'playing' ? Math.max(0, Math.min(1, 1 - s.giggle.left / (s.room!.settings.giggles * 1.1))) : 0));
+
 /** How long until it comes out by itself. */
 function Giggles() {
   const { left, rest } = useApp((s) => s.giggle);
   const every = useApp((s) => s.room!.settings.giggles);
   const playing = useApp((s) => s.room!.phase === 'playing');
+  const full = useUrge();
   if (!every) return null;
-  const full = playing ? Math.min(1, 1 - left / (every * 1.1)) : 0;
   return (
     <div className={`giggles ${playing && left <= 10 ? 'soon' : ''}`}>
       <span>{!playing || left > 10 ? (rest > 0 ? 'Giggles: under control' : 'Giggles') : `You’ll crack up in ${left}s!`}</span>
@@ -109,6 +112,19 @@ function Case() {
   );
 }
 
+/** One thing at a time, until they have done it once. */
+function Coach({ role }: { role: 'detective' | 'undercover' | 'spectator' }) {
+  const learned = useApp((s) => s.learned);
+  const steps: { of: Lesson; say: string }[] = [
+    { of: 'walk', say: 'Drag on the left to walk' },
+    role === 'detective' ? { of: 'mark', say: 'Tap somebody to mark them' } : { of: 'look', say: 'Drag on the right to look around' },
+    { of: 'zoom', say: 'Pinch to zoom' },
+  ];
+  const next = steps.find((s) => !learned.has(s.of));
+  if (!next && role !== 'spectator') return null;
+  return <p className="hint" key={next?.of}>{role === 'spectator' && 'You’re watching. '}{next?.say}</p>;
+}
+
 function Action() {
   const role = useApp((s) => s.role.role);
   const prompt = useApp((s) => s.prompt);
@@ -127,7 +143,7 @@ function Action() {
     }
     if (target === 'none') {
       return touch
-        ? <p className="hint">Drag on the left to walk · tap somebody to mark them · pinch to zoom</p>
+        ? <Coach role={role} />
         : <p className="hint"><kbd>WASD</kbd> walk · <kbd>Click</kbd> somebody to tag them · <kbd>Space</kbd> tag the marked one · <kbd>Q</kbd> switch</p>;
     }
     if (target === 'far') return <p className="prompt cold">Too far away</p>;
@@ -136,7 +152,7 @@ function Action() {
   }
   if (role === 'spectator') {
     return touch
-      ? <p className="hint">You’re watching. Left thumb moves, right thumb turns · pinch to zoom</p>
+      ? <Coach role={role} />
       : <p className="hint">You’re watching. {look} · <kbd>WASD</kbd> move · scroll to zoom{free}</p>;
   }
   if (progress) {
@@ -152,24 +168,37 @@ function Action() {
   if (custody.state === 2) return <p className="hint">{touch ? 'Drag to pace up and down' : <><kbd>WASD</kbd> pace up and down · <kbd>Space</kbd> pull a face</>}</p>;
   if (prompt) return <p className={`prompt ${prompt.onList || prompt.rescue ? 'hot' : ''}`}>{!touch && <kbd>E</kbd>} {prompt.label}{prompt.rescue ? <em>rescue</em> : prompt.onList && <em>on your list</em>}</p>;
   return touch
-    ? <p className="hint">Left thumb walks, right thumb looks · pinch to zoom</p>
+    ? <Coach role={role} />
     : <p className="hint">{look} · <kbd>WASD</kbd> walk · <kbd>E</kbd> use things · <kbd>Space</kbd> goof off{free}</p>;
 }
 
 /** Fires on touch-down. The click handler only serves assistive tech, which sends clicks without a pointer. */
 const press = (what: () => void) => ({
-  onPointerDown: (e: PointerEvent) => { e.preventDefault(); what(); },
+  onPointerDown: (e: PointerEvent) => { e.preventDefault(); buzz(10); what(); },
   onClick: (e: MouseEvent) => { if (e.detail === 0) what(); },
 });
 
+/** Hold it to run, and slide to look around meanwhile: the thumb that looks is busy here. */
 function RunButton() {
   const { level, winded } = useApp((s) => s.stamina);
   const set = (on: boolean) => () => { controls.run = on; };
+  const from = useRef({ x: 0, y: 0 });
   return (
     <button
       className={`run ${winded ? 'winded' : ''}`}
       style={{ '--level': `${level * 360}deg` } as CSSProperties}
-      onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); controls.run = true; }}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        controls.run = true;
+        from.current = { x: e.clientX, y: e.clientY };
+        buzz(10);
+      }}
+      onPointerMove={(e) => {
+        if (!controls.run) return;
+        controls.look(e.clientX - from.current.x, e.clientY - from.current.y);
+        from.current = { x: e.clientX, y: e.clientY };
+      }}
       onPointerUp={set(false)}
       onPointerCancel={set(false)}
       onLostPointerCapture={set(false)}
@@ -187,12 +216,14 @@ function Pad() {
   const busy = useApp((s) => !!s.progress);
   const target = useApp((s) => s.target);
   const rest = useApp((s) => s.giggle.rest);
+  const soon = useApp((s) => s.giggle.left >= 0 && s.giggle.left <= 10);
+  const urge = useUrge();
   const custody = useApp((s) => s.custody.state);
   const vent = useApp((s) => !!s.vent && !s.vent.wait && !s.vent.towing);
   if (custody === 1) return null;
   const run = sprint && phase !== 'reveal' && <RunButton />;
   if (role === 'undercover') {
-    return <div className="pad"><div className="side">{run}{phase === 'playing' && <button className={`next ${rest > 0 ? 'resting' : 'ready'}`} {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>}</div>{!custody && <button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>}</div>;
+    return <div className="pad"><div className="side">{run}{phase === 'playing' && <button className={`next goof ${rest > 0 ? 'resting' : 'ready'} ${soon ? 'soon' : ''}`} style={{ '--level': `${urge * 360}deg` } as CSSProperties} {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>}</div>{!custody && <button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>}</div>;
   }
   if (role === 'detective' && phase === 'playing') {
     return (
