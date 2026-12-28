@@ -35,7 +35,7 @@ function play(delay: number, jitter: number, run = false, seconds = 25) {
       if (ticks % SNAPSHOT_EVERY === 0) {
         const data = round.snapshot();
         const self: SelfState | null = round.self('a');
-        post('down', () => live.onSnapshot(data, self, now, false));
+        post('down', () => live.onSnapshot(data, self, now, 'undercover'));
       }
     }
     for (let i = 0; i < wire.length; ) {

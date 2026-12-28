@@ -255,12 +255,15 @@ export class Town {
   /** `runs`: whether anybody here ever breaks into a run. */
   constructor(readonly world: World, count: number, private readonly runs = false) {
     this.owner = new Int16Array(world.slots.length).fill(-1);
-    for (let i = 0; i < count; i++) {
-      let p = world.nav.randomPoint();
-      for (let tries = 0; tries < 20 && this.bodies.some((b) => Math.hypot(b.x - p.x, b.z - p.z) < 1.2); tries++) p = world.nav.randomPoint();
-      this.bodies.push(makeBody(p.x, p.z, rand(0, Math.PI * 2)));
-      this.brains.push(new Brain());
-    }
+    for (let i = 0; i < count; i++) this.addNpc();
+  }
+
+  addNpc(id = this.bodies.length) {
+    let p = this.world.nav.randomPoint();
+    for (let tries = 0; tries < 20 && this.bodies.some((b, i) => !this.gone.has(i) && Math.hypot(b.x - p.x, b.z - p.z) < 1.2); tries++) p = this.world.nav.randomPoint();
+    this.bodies[id] = makeBody(p.x, p.z, rand(0, Math.PI * 2));
+    this.brains[id] = new Brain();
+    this.gone.delete(id);
   }
 
   taken = (slot: number) => this.owner[slot] !== -1;

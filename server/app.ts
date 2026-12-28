@@ -79,7 +79,7 @@ export function createApp({ staticDir, corsOrigin, ...roomOptions }: AppOptions 
     socket.on('create', (p, cb) => seat(cb, () => {
       if (rooms.size >= MAX_ROOMS) return { ok: false, error: 'The server is full right now. Try again later.' };
       leave();
-      const r = new Room(newCode(), options);
+      const r = new Room(newCode(), options, p?.mode === 'assassin' ? 'assassin' : 'blend-in');
       const result = r.join(socket, p?.name);
       if (result.ok) rooms.set(r.code, r);
       return result;
@@ -113,6 +113,9 @@ export function createApp({ staticDir, corsOrigin, ...roomOptions }: AppOptions 
     });
     socket.on('tag', (entity, cb) => {
       if (typeof cb === 'function') cb(room()?.tag(me(), entity) ?? { ok: false, error: 'You are not in a room.' });
+    });
+    socket.on('shoot', (yaw, pitch, cb) => {
+      if (typeof cb === 'function') cb(room()?.shoot(me(), yaw, pitch) ?? { ok: false, error: 'You are not in a room.' });
     });
     socket.on('disconnect', () => room()?.disconnect(me(), socket));
   });

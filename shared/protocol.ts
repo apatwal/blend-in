@@ -1,9 +1,9 @@
-import type { SettingLimits, Settings } from './constants';
+import type { GameMode, SettingLimits, Settings } from './constants';
 import type { Kind } from './map';
 import type { MapId } from './maps';
 
 export type Phase = 'lobby' | 'countdown' | 'playing' | 'reveal';
-export type Role = 'detective' | 'undercover' | 'spectator';
+export type Role = 'detective' | 'undercover' | 'assassin' | 'spectator';
 /** What somebody on their own can start: hiding from the computer, looking for it, or just walking about. */
 export type PracticeRole = 'undercover' | 'detective' | 'explore';
 
@@ -16,7 +16,7 @@ export interface PublicPlayer {
   score: number;
   /** Rounds spent as detective. */
   detectiveCount: number;
-  status: 'lobby' | 'undercover' | 'detective' | 'towed' | 'jailed' | 'spectating';
+  status: 'lobby' | 'undercover' | 'detective' | 'assassin' | 'towed' | 'jailed' | 'spectating';
 }
 
 /** Somebody the detective has caught. Their name is out until they get away. */
@@ -45,6 +45,7 @@ export interface PublicRound {
 
 export interface RoomState {
   code: string;
+  mode: GameMode;
   phase: Phase;
   hostId: string;
   settings: Settings;
@@ -69,13 +70,13 @@ export interface PrivateRole {
   friends: number[];
 }
 
-export type RoundOutcome = 'detective' | 'undercover' | 'cancelled';
-export type EndReason = 'all-caught' | 'time' | 'no-guesses' | 'detective-left' | 'undercover-left';
+export type RoundOutcome = 'detective' | 'undercover' | 'assassin' | 'cancelled';
+export type EndReason = 'all-caught' | 'time' | 'no-guesses' | 'detective-left' | 'undercover-left' | 'assassin-time';
 
 export interface RevealPlayer {
   id: string;
   name: string;
-  role: 'detective' | 'undercover';
+  role: Exclude<Role, 'spectator'>;
   entity: number;
   fate: 'survived' | 'caught' | 'left' | 'detective';
   /** Seconds into the round. */
@@ -85,6 +86,7 @@ export interface RevealPlayer {
   goofs: number;
   points: number;
   award: { title: string; detail: string } | null;
+  assassin?: { eliminations: number; misses: number; deaths: number };
 }
 
 export interface Reveal {
@@ -109,7 +111,16 @@ export type SelfState = [
   camp: number,
   /** The vent being crawled to. */
   exit: number,
+  /** Seconds until an Assassin player respawns. */
+  respawn?: number,
+  /** The Assassin player's own score for this round. */
+  score?: number,
 ];
+
+export interface ShotFeedback {
+  volume: number;
+  result?: 'elimination' | 'miss' | 'down';
+}
 
 /** What was pressed along with a direction. */
 export const Press = { None: 0, Interact: 1, Goof: 2 } as const;
@@ -139,7 +150,7 @@ export interface Seat {
 }
 
 export interface ClientToServer {
-  create: (p: { name: string }, cb: (r: Result<Seat>) => void) => void;
+  create: (p: { name: string; mode?: GameMode }, cb: (r: Result<Seat>) => void) => void;
   join: (p: { name: string; code: string }, cb: (r: Result<Seat>) => void) => void;
   /** `takeover` lets a reloaded tab replace a connection the server still thinks is alive. */
   resume: (p: { code: string; token: string; takeover: boolean }, cb: (r: Result<Seat>) => void) => void;
@@ -154,6 +165,7 @@ export interface ClientToServer {
   /** One message per simulation step: sequence number, direction 0..HEADINGS (0 is standing still), what else was pressed. */
   input: (seq: number, dir: number, press: number) => void;
   tag: (entity: number, cb: (r: Result) => void) => void;
+  shoot: (yaw: number, pitch: number, cb: (r: Result) => void) => void;
   /** For detectives standing at a vent: crawls to another one. */
   vent: (to: number, cb: (r: Result) => void) => void;
 }
@@ -163,6 +175,7 @@ export interface ServerToClient {
   role: (r: PrivateRole) => void;
   snap: (data: ArrayBuffer | Uint8Array, self: SelfState | null) => void;
   event: (e: GameEvent) => void;
+  shot: (feedback: ShotFeedback) => void;
   objective: (index: number) => void;
   /** You goofed off: the points it earned, 0 if the giggles got you. */
   goofed: (points: number) => void;

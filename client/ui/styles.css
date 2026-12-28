@@ -116,8 +116,9 @@ kbd {
 .kick:hover { background: var(--tomato); color: var(--ink); }
 .maps { display: flex; flex-wrap: wrap; gap: 8px; }
 .maps button { flex: 1; padding: 11px 10px; border-radius: 11px; background: var(--green-2); color: var(--cream-dim); font-weight: 700; font-size: 15px; line-height: 1.2; }
-.maps button:hover:not(:disabled, [aria-checked='true']) { background: var(--green-3); }
-.maps button[aria-checked='true'] { background: var(--cream); color: var(--ink); }
+.maps button:hover:not(:disabled, [aria-checked='true'], [aria-pressed='true']) { background: var(--green-3); }
+.maps button:is([aria-checked='true'], [aria-pressed='true']) { background: var(--cream); color: var(--ink); }
+.mode-picker { width: 100%; }
 .settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 30px; font-size: 15px; }
 .settings > div { display: flex; justify-content: space-between; align-items: center; min-height: 34px; }
 .settings dd { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
@@ -143,6 +144,13 @@ kbd {
 .timer small { display: block; font-size: 13px; color: var(--cream-dim); }
 .timer b { font: 400 38px/1 var(--display); font-variant-numeric: tabular-nums; }
 .timer.late b { color: var(--tomato); animation: throb 1s infinite; display: inline-block; }
+
+.crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 16px; height: 16px; filter: drop-shadow(0 0 2px #24182c); }
+.crosshair::before, .crosshair::after { content: ''; position: absolute; background: var(--cream); border-radius: 2px; }
+.crosshair::before { width: 16px; height: 2px; left: 0; top: 7px; }
+.crosshair::after { width: 2px; height: 16px; left: 7px; top: 0; }
+.assassin-respawn { position: absolute; inset: 0; display: grid; place-content: center; gap: 4px; text-align: center; background: rgb(40 24 52 / .96); }
+.assassin-respawn h2 { font: 400 clamp(28px, 6vw, 48px)/1.05 var(--display); color: var(--tomato); }
 @keyframes throb { 0% { transform: scale(1.14); } 40% { transform: none; } }
 .hud .left { position: absolute; top: var(--t); left: var(--l); width: 270px; }
 .card { padding: 18px 20px; display: grid; gap: 10px; }

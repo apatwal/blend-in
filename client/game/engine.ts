@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DETECTIVE_SPEED, DT, STAMINA, TAG_RANGE, VENT_RANGE, VENT_SECONDS } from '../../shared/constants';
+import { ASSASSIN_EYE_HEIGHT, ASSASSIN_SHOT_COOLDOWN, DETECTIVE_SPEED, DT, STAMINA, TAG_RANGE, VENT_RANGE, VENT_SECONDS } from '../../shared/constants';
 import { Act, kindInfo, type Slot } from '../../shared/map';
 import { worldOf, type MapId } from '../../shared/maps';
 import { Press, type GameEvent } from '../../shared/protocol';
@@ -69,6 +69,8 @@ export class Engine {
   private readonly pose = { distance: 46, yaw: 0, pitch: 0.75 };
   private readonly free = new THREE.Vector3();
   private wasPlaying = false;
+  private roundNumber: number | undefined;
+  private lastShot = -Infinity;
   /** The character the camera last sat behind. */
   private following: number | null = null;
 
@@ -218,6 +220,10 @@ export class Engine {
   private get above() {
     return this.inRound && getState().role.role === 'detective';
   }
+  private get assassin() {
+    const room = getState().room;
+    return room?.mode === 'assassin' && room.round !== null;
+  }
   /** The way that "up" on the screen, or straight ahead, points in the world. */
   private get heading() {
     return this.above ? ABOVE.yaw : this.rig.yaw;
@@ -238,14 +244,21 @@ export class Engine {
     this.keys.add(e.code);
     if (e.code in MOVE_KEYS || ['Space', 'Tab', 'KeyE', 'KeyQ', 'KeyV'].includes(e.code)) this.mouse.grab();
     if (e.code === 'KeyE' && this.ventTo !== null) this.vent();
-    else if (e.code === 'KeyE' || (e.code === 'Space' && this.hunting)) this.act();
+    else if ((e.code === 'KeyE' && !this.assassin) || (e.code === 'Space' && (this.hunting || this.assassin))) this.act();
     else if (e.code === 'Space') this.goof();
     if ((e.code === 'KeyQ' || e.code === 'Tab') && this.hunting) this.cycleTarget();
-    if (e.code === 'KeyV' && !this.above) this.rig.toggle();
+    if (e.code === 'KeyV' && !this.above && !this.assassin) this.rig.toggle();
   };
 
   /** What E, Space or the on-screen button does. */
   private act = () => {
+    if (this.assassin) {
+      const now = performance.now();
+      if (getState().room?.phase !== 'playing' || getState().role.role !== 'assassin' || !live.me || live.respawn || now - this.lastShot < ASSASSIN_SHOT_COOLDOWN * 1000) return;
+      this.lastShot = now;
+      void actions.shoot(this.rig.yaw, this.rig.pitch);
+      return;
+    }
     if (this.hunting) this.tryTag(this.targetId);
     else if (this.inRound && getState().role.role === 'undercover') {
       this.pressed = Press.Interact;
@@ -316,6 +329,7 @@ export class Engine {
   }
   private span = ABOVE.span;
   private zoomBy(factor: number) {
+    if (this.assassin) return;
     if (this.above) this.span = Math.max(ABOVE.least, Math.min(ABOVE.most, this.span * factor));
     else this.rig.zoomBy(factor);
   }
@@ -615,14 +629,19 @@ export class Engine {
     const { room, role } = s;
     const phase = room?.phase ?? 'lobby';
     const isLive = phase !== 'lobby' && !!room?.round;
+    const roundNumber = room?.round?.number;
 
     this.visit(isLive ? room.round!.map : (room?.settings.map ?? 'square'));
-    if (isLive !== this.wasPlaying) {
+    if (isLive !== this.wasPlaying || roundNumber !== this.roundNumber) {
       this.wasPlaying = isLive;
+      this.roundNumber = roundNumber;
       this.crowd.forget();
       this.sleuth.forget();
       this.keys.clear();
       this.alerts = [];
+      this.following = null;
+      this.lastShot = -Infinity;
+      if (this.assassin) this.free.set(this.world.start.x, 0, this.world.start.z);
     }
 
     if (!this.inRound && this.stick.pointer !== null) this.stick.end();
@@ -658,7 +677,7 @@ export class Engine {
     this.moveCamera(dt, now, list);
     // Somebody standing right where the camera is would fill the screen with the back of their head.
     const { x: cx, y: cy, z: cz } = this.camera.position;
-    const drawn = list.filter((e) => (e.id === this.following ? this.above || !this.rig.inside : cy > 2 || Math.hypot(e.x - cx, e.z - cz) > 0.45));
+    const drawn = list.filter((e) => (e.id === this.following ? !this.assassin && (this.above || !this.rig.inside) : cy > 2 || Math.hypot(e.x - cx, e.z - cz) > 0.45));
     const detectives = new Set(isLive ? room.round!.detectives.map((d) => d.entity) : []);
     // From above, walls hide whoever is right behind them.
     const { above } = this;
@@ -678,7 +697,7 @@ export class Engine {
     this.updateTarget(now);
     this.updateSparks(dt);
     this.sweepLabels();
-    this.updateMinimap(now, list);
+    if (!this.assassin) this.updateMinimap(now, list);
     this.renderer.render(this.scene, this.camera);
   };
   private dusk = 0.42;
@@ -714,7 +733,21 @@ export class Engine {
     const me = this.inRound && role.entity !== null ? list.find((e) => e.id === role.entity) : undefined;
     if (phase !== 'reveal') this.revealStartedAt = 0;
 
-    if (me) {
+    if (this.assassin) {
+      if (me && live.me) {
+        if (this.following !== me.id) {
+          rig.yaw = me.h;
+          rig.pitch = 0;
+        }
+        this.following = me.id;
+        this.free.set(me.x, 0, me.z);
+      } else this.following = null;
+      rig.aim(camera, this.free.x, ASSASSIN_EYE_HEIGHT, this.free.z, 0);
+      focus.set(this.free.x, ASSASSIN_EYE_HEIGHT, this.free.z);
+      pose.distance = 0;
+      pose.yaw = rig.yaw;
+      pose.pitch = rig.pitch;
+    } else if (me) {
       if (this.following !== me.id) {
         this.following = me.id;
         rig.yaw = me.h;
@@ -768,7 +801,7 @@ export class Engine {
     camera.position.y += Math.sin(now * 0.07) * this.shake * 0.12;
     // From above, buildings are shown with the roof off.
     this.scenery.cutaway(camera.position.y > this.world.ceiling);
-    const slide = 1 - Math.exp(-dt * 3);
+    const slide = this.assassin ? 1 : 1 - Math.exp(-dt * 3);
     this.shift += (shift - this.shift) * slide;
     this.raise += (raise - this.raise) * slide;
     // From far away, the depth buffer has none to spare for what is right in front.
@@ -830,7 +863,7 @@ export class Engine {
     let progress = null as ReturnType<typeof getState>['progress'];
     let vent = null as ReturnType<typeof getState>['vent'];
 
-    if (phase === 'reveal' && reveal) {
+    if (phase === 'reveal' && reveal && !this.assassin) {
       // Names come off one by one as the camera gets there.
       reveal.players.forEach((p) => {
         const e = list.find((x) => x.id === p.entity);

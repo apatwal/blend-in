@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { Socket } from 'socket.io';
 import {
   COMPUTER_FRIENDS, COMPUTER_HIDERS, DEFAULT_SETTINGS, detectivesFor, HEADINGS, MAX_PLAYERS, MIN_PLAYERS, NAME_MAX, SETTING_LIMITS, SNAPSHOT_EVERY, SWITCHES,
-  type SettingLimits, type Settings,
+  type GameMode, type SettingLimits, type Settings,
 } from '../shared/constants';
 import { WORLDS } from '../shared/maps';
 import { Press } from '../shared/protocol';
@@ -10,6 +10,7 @@ import type {
   ClientToServer, GameEvent, Phase, PracticeRole, PrivateRole, PublicPlayer, Result, Reveal, RoomState, Seat, ServerToClient,
 } from '../shared/protocol';
 import { Round } from './round';
+import { AssassinRound } from './assassin';
 
 export type GameSocket = Socket<ClientToServer, ServerToClient>;
 
@@ -49,11 +50,11 @@ export class Room {
   /** Seconds with nobody connected. */
   empty = 0;
   private hostId = '';
-  private round: Round | null = null;
+  private round: Round | AssassinRound | null = null;
   private roundNumber = 0;
   private lastReveal: Reveal | null = null;
 
-  constructor(readonly code: string, private readonly options: RoomOptions) {
+  constructor(readonly code: string, private readonly options: RoomOptions, readonly mode: GameMode = 'blend-in') {
     this.settings = { ...DEFAULT_SETTINGS };
     this.updateSettings(DEFAULT_SETTINGS);
   }
@@ -78,6 +79,7 @@ export class Room {
     };
     this.players.push(player);
     if (!this.hostId) this.hostId = player.id;
+    if (this.round?.mode === 'assassin') this.round.join(player.id);
     this.attach(player, socket);
     return { ok: true, code: this.code, token: player.token, playerId: player.id };
   }
@@ -120,7 +122,7 @@ export class Room {
     player.away = 0;
     player.ready = false;
     this.round?.autopilot(player.id);
-    if (this.round && this.round.phase !== 'reveal' && this.round.detectives.some((d) => d.playerId === player.id && !d.left)) {
+    if (this.round?.mode === 'blend-in' && this.round.phase !== 'reveal' && this.round.detectives.some((d) => d.playerId === player.id && !d.left)) {
       this.event({ type: 'notice', text: `${player.name}, a detective, lost connection. Waiting up to ${this.options.roundGrace} seconds.` });
     }
     this.migrateHost();
@@ -151,6 +153,10 @@ export class Room {
 
   private dropFromRound(player: Player) {
     const round = this.round;
+    if (round?.mode === 'assassin') {
+      if (round.phase === 'playing') round.abandon(player.id);
+      return;
+    }
     const part = round?.parts.get(player.id);
     if (!round || !part || part.left || round.phase === 'reveal') return;
     const prisoner = part.custody !== null;
@@ -202,6 +208,14 @@ export class Room {
     const waiting = here.filter((p) => !p.ready && p.id !== this.hostId);
     if (this.phase === 'lobby' && waiting.length) return { ok: false, error: `Waiting for ${waiting.map((p) => p.name).join(', ')}.` };
 
+    if (this.mode === 'assassin') {
+      const bots = here.length === 1 ? this.hire('assassin', HIDERS, COMPUTER_HIDERS) : [];
+      const round = new AssassinRound(++this.roundNumber, { ...this.settings }, here.map((p) => p.id), bots);
+      round.onShot = (id, feedback) => this.players.find((p) => p.id === id)?.socket?.emit('shot', feedback);
+      this.begin(round);
+      return { ok: true };
+    }
+
     if (this.settings.computer) {
       this.begin(this.arrange(this.hire('detective', DETECTIVES, this.settings.detectives), here.map((p) => p.id)));
       return { ok: true };
@@ -218,6 +232,7 @@ export class Room {
 
   /** A round for one, with the computer as everybody else, or with nobody else at all. */
   practice(playerId: string, as: PracticeRole): Result {
+    if (this.mode === 'assassin') return { ok: false, error: 'Start an Assassin round to play solo.' };
     if (playerId !== this.hostId) return { ok: false, error: 'Only the host can start.' };
     if (this.phase !== 'lobby' && this.phase !== 'reveal') return { ok: false, error: 'A round is already running.' };
     if (this.players.filter((p) => p.socket).length > 1) return { ok: false, error: 'You’re not alone any more. Play a real round!' };
@@ -230,6 +245,7 @@ export class Room {
 
   /** Real people needed for a round. With the computer as the detective, two can hide together. */
   private get minPlayers(): number {
+    if (this.mode === 'assassin') return 1;
     return this.settings.computer ? Math.min(2, this.options.minPlayers) : this.options.minPlayers;
   }
 
@@ -247,7 +263,19 @@ export class Room {
     return round;
   }
 
-  private begin(round: Round) {
+  private begin(round: Round | AssassinRound) {
+    if (round.mode === 'blend-in') this.connectBlendInEvents(round);
+    this.round = round;
+    this.lastReveal = null;
+    for (const p of this.players) {
+      p.ready = false;
+      p.socket?.emit('reveal', null);
+      this.sendRole(p);
+    }
+    this.broadcast();
+  }
+
+  private connectBlendInEvents(round: Round) {
     round.onObjective = (id, index) => this.players.find((p) => p.id === id)?.socket?.emit('objective', index);
     round.onGoof = (id, x, z, points) => {
       this.event({ type: 'goof', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
@@ -268,14 +296,6 @@ export class Room {
       this.stale = true;
     };
     round.onVent = (from, to) => this.event({ type: 'vent', from, to });
-    this.round = round;
-    this.lastReveal = null;
-    for (const p of this.players) {
-      p.ready = false;
-      p.socket?.emit('reveal', null);
-      this.sendRole(p);
-    }
-    this.broadcast();
   }
 
   toLobby(playerId: string) {
@@ -297,7 +317,7 @@ export class Room {
   }
 
   tag(playerId: string, entity: number): Result {
-    if (!this.round) return { ok: false, error: 'The round is not running.' };
+    if (this.round?.mode !== 'blend-in') return { ok: false, error: 'Tagging is only available in Blend In.' };
     const r = this.round.tag(playerId, entity);
     if ('error' in r) return { ok: false, error: r.error };
     this.settleRound();
@@ -306,8 +326,14 @@ export class Room {
   }
 
   vent(playerId: string, to: number): Result {
-    const r = this.round?.vent(playerId, to) ?? { error: 'The round is not running.' };
+    if (this.round?.mode !== 'blend-in') return { ok: false, error: 'Vents are only available in Blend In.' };
+    const r = this.round.vent(playerId, to);
     return 'error' in r ? { ok: false, error: r.error } : { ok: true };
+  }
+
+  shoot(playerId: string, yaw: number, pitch: number): Result {
+    if (this.round?.mode !== 'assassin') return { ok: false, error: 'Shooting is only available in Assassin.' };
+    return this.round.shoot(playerId, yaw, pitch);
   }
 
   /** Publishes the results once the round has ended. */
@@ -334,10 +360,10 @@ export class Room {
     }
     if (round.tick % SNAPSHOT_EVERY) return;
     const shared = round.snapshot();
-    const blind = round.phase === 'countdown' ? round.blindSnapshot() : null;
+    const blind = round.mode === 'blend-in' && round.phase === 'countdown' ? round.blindSnapshot() : null;
     for (const p of this.players) {
       if (!p.socket) continue;
-      const hidden = blind && round.detectives.some((d) => d.playerId === p.id);
+      const hidden = blind && round.mode === 'blend-in' && round.detectives.some((d) => d.playerId === p.id);
       p.socket.volatile.emit('snap', hidden ? blind : shared, round.self(p.id));
     }
   }
@@ -361,23 +387,33 @@ export class Room {
   // ---- What clients get to know ----
 
   private sendRole(player: Player) {
-    const part = this.round?.parts.get(player.id);
+    const round = this.round;
     let role: PrivateRole = { role: 'spectator', entity: null, objectives: [], friends: [] };
-    if (part && !part.left) {
-      role = { role: part.detective ? 'detective' : 'undercover', entity: part.entity, objectives: part.objectives, friends: this.round!.friendsOf(part) };
+    if (round?.mode === 'assassin') {
+      const part = round.parts.get(player.id);
+      if (part && !part.left) role = { ...role, role: 'assassin', entity: part.entity };
+    } else if (round) {
+      const part = round.parts.get(player.id);
+      if (part && !part.left) role = { role: part.detective ? 'detective' : 'undercover', entity: part.entity, objectives: part.objectives, friends: round.friendsOf(part) };
     }
     player.socket?.emit('role', role);
   }
 
   private status(p: Player): PublicPlayer['status'] {
-    if (!this.round) return 'lobby';
-    const part = this.round.parts.get(p.id);
-    return part ? this.round.statusOf(part) : 'spectating';
+    const round = this.round;
+    if (!round) return 'lobby';
+    if (round.mode === 'assassin') {
+      const part = round.parts.get(p.id);
+      return part ? round.statusOf(part) : 'spectating';
+    }
+    const part = round.parts.get(p.id);
+    return part ? round.statusOf(part) : 'spectating';
   }
 
   private broadcast() {
     const state: RoomState = {
       code: this.code,
+      mode: this.mode,
       phase: this.phase,
       hostId: this.hostId,
       settings: this.settings,

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CAMP_RANGE, COMPUTER_FRIENDS, COMPUTER_HIDERS, detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
+import { ASSASSIN_POINTS, ASSASSIN_RESPAWN, CAMP_RANGE, COMPUTER_FRIENDS, COMPUTER_HIDERS, detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
 import { MAP_IDS, WORLDS } from '../../shared/maps';
 import type { PracticeRole } from '../../shared/protocol';
 import { sound } from '../game/sound';
@@ -31,6 +31,7 @@ function SettingsList({ host }: { host: boolean }) {
   const here = useApp((s) => s.room!.players.filter((p) => p.connected).length);
   const change = (patch: Partial<Settings>) => { sound.click(); actions.settings(patch); };
   const really = detectivesFor(settings.detectives, here);
+  const assassin = useApp((s) => s.room!.mode === 'assassin');
   return (
     <>
       <div className="maps" role="radiogroup" aria-label="Map">
@@ -39,7 +40,7 @@ function SettingsList({ host }: { host: boolean }) {
         ))}
       </div>
       <dl className="settings">
-        {ROWS.map((row) => {
+        {ROWS.filter(({ key }) => !assassin || key === 'duration' || key === 'npcCount' || key === 'sprint').map((row) => {
           if ('show' in row) {
             const { min, max, step } = limits[row.key];
             const v = settings[row.key];
@@ -69,7 +70,7 @@ function SettingsList({ host }: { host: boolean }) {
           );
         })}
       </dl>
-      {!settings.computer && settings.detectives > 1 && here > 1 && really < settings.detectives && (
+      {!assassin && !settings.computer && settings.detectives > 1 && here > 1 && really < settings.detectives && (
         <p className="note">With {here} players there {really === 1 ? 'will be one detective' : `will be ${really} detectives`}, so somebody is left to look for.</p>
       )}
     </>
@@ -131,8 +132,9 @@ export function Lobby() {
   const missing = Math.max(0, room.minPlayers - here.length);
   const waiting = here.filter((p) => !p.ready && p.id !== room.hostId);
   const { settings } = room;
+  const assassin = room.mode === 'assassin';
   const { jail } = WORLDS[settings.map];
-  const played = room.players.some((p) => p.score > 0);
+  const played = room.players.some((p) => p.score !== 0);
   const start = async () => {
     setStarting(true);
     await actions.start();
@@ -166,7 +168,7 @@ export function Lobby() {
         {host && here.length > 1 && missing > 0 && !settings.computer && <p className="note">Can’t wait? Switch on the computer detective, and two can hide together.</p>}
         {host && here.length === 1 && missing ? <Practice missing={missing} /> : host ? (
           <button className="btn big" onClick={() => void start()} disabled={starting || missing > 0 || waiting.length > 0}>
-            {missing ? `Waiting for ${missing} more player${missing > 1 ? 's' : ''}` : waiting.length ? `Waiting for ${waiting.length} to ready up` : 'Start the round'}
+            {missing ? `Waiting for ${missing} more player${missing > 1 ? 's' : ''}` : waiting.length ? `Waiting for ${waiting.length} to ready up` : assassin && here.length === 1 ? 'Play against bots' : 'Start the round'}
           </button>
         ) : (
           <button className={`btn big ${self?.ready ? 'plain' : ''}`} onClick={() => { sound.click(); actions.ready(!self?.ready); }}>
@@ -175,7 +177,16 @@ export function Lobby() {
         )}
       </div>
 
-      <div className="rules">
+      {assassin ? <div className="rules">
+        <div>
+          <h2>Assassin</h2>
+          <p>Everyone looks like the crowd. Find and shoot your opponents from first person. You get {ASSASSIN_POINTS.elimination} points per elimination and lose {Math.abs(ASSASSIN_POINTS.miss)} for a miss or an NPC hit.</p>
+          <p>You respawn after {ASSASSIN_RESPAWN} seconds. Highest score when time runs out wins. On your own, you face {COMPUTER_HIDERS} computer rivals.</p>
+          {touch
+            ? <p className="keys">Drag left to walk and right to aim. Tap Shoot to fire.</p>
+            : <p className="keys"><kbd>WASD</kbd> walk · <kbd>Mouse</kbd> aim · <kbd>Click</kbd> or <kbd>Space</kbd> shoot</p>}
+        </div>
+      </div> : <div className="rules">
         <div>
           <h2>If you’re undercover</h2>
           <p>You look exactly like every NPC. Run your four errands, dawdle, look bored. Last until the clock runs out.</p>
@@ -195,7 +206,7 @@ export function Lobby() {
             ? <p className="keys">Drag on the left to walk. Tap somebody to mark them, then press Tag.</p>
             : <p className="keys"><kbd>WASD</kbd> walk {settings.sprint && <><kbd>Shift</kbd> run </>}<kbd>Click</kbd> somebody to tag them <kbd>Space</kbd> tag the marked one <kbd>Q</kbd> switch <kbd>E</kbd> vent <kbd>Wheel</kbd> zoom</p>}
         </div>
-      </div>
+      </div>}
     </section>
   );
 }

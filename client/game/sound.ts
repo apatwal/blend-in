@@ -99,6 +99,10 @@ class Sound {
   click = () => this.tone(520, 0, 0.07, 0.25, 'triangle', 1.3);
   join = () => { this.tone(440, 0, 0.14, 0.3); this.tone(660, 0.09, 0.2, 0.3); };
   step = () => this.hiss(0, 0.05, 0.07, 700 + Math.random() * 300, 1.5);
+  shot = (volume: number) => {
+    this.hiss(0, 0.12, volume * 0.42, 1500);
+    this.tone(145, 0, 0.13, volume * 0.28, 'triangle', 0.45);
+  };
   beep = () => this.tone(587, 0, 0.16, 0.4, 'square');
   go = () => { this.tone(880, 0, 0.45, 0.4, 'square'); this.hiss(0, 0.3, 0.2, 3000); };
   tick = () => this.tone(1200, 0, 0.05, 0.3, 'square');

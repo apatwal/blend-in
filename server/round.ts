@@ -89,6 +89,7 @@ function shuffle<T>(list: T[]): T[] {
 
 /** The rules and simulation of a single round. Knows nothing about sockets. */
 export class Round {
+  readonly mode = 'blend-in';
   phase: 'countdown' | 'playing' | 'reveal' = 'countdown';
   readonly world: World;
   readonly town: Town;

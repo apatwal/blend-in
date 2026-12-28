@@ -5,6 +5,8 @@ export const TICK_RATE = 30;
 export const DT = 1 / TICK_RATE;
 /** A snapshot is broadcast every N ticks (15 per second). */
 export const SNAPSHOT_EVERY = 2;
+/** Remote characters are drawn slightly behind the server so their motion can be interpolated. */
+export const VIEW_DELAY_MS = 130;
 
 /** Directions a character can walk in. Fine enough to follow a camera, coarse enough to fit in a byte. */
 export const HEADINGS = 128;
@@ -64,6 +66,12 @@ export const DOOR_RANGE = 1.9;
 export const CAMP_RANGE = 15;
 /** Share of the giggles that finishing an errand takes away. */
 export const ERRAND_CALM = 0.5;
+
+export type GameMode = 'blend-in' | 'assassin';
+export const ASSASSIN_RESPAWN = 5;
+export const ASSASSIN_SHOT_COOLDOWN = 1;
+export const ASSASSIN_POINTS = { elimination: 100, miss: -25 };
+export const ASSASSIN_EYE_HEIGHT = 1.42;
 
 export interface Settings {
   map: MapId;

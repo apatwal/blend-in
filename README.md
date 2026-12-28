@@ -6,6 +6,8 @@ A multiplayer party game for the browser. One player is the detective, watching 
 
 Friends join with a link, on a computer or a phone, up to 11 in a room. There is nothing to install and no account to make. You can also play alone against the computer, on either side.
 
+Choose **Assassin** on the home screen for first-person free-for-all on any of the same three maps. Everyone blends into the NPC crowd. Aim with the mouse or by dragging on the right, then click, press `Space`, or tap **Shoot**. Eliminations earn 100 points. Misses and NPC hits cost 25. Players respawn after 5 seconds, and the highest score when time runs out wins. Solo rounds add three computer rivals, and friends who join during a round spawn straight into the crowd.
+
 | Undercover, in the crowd | The detective, from above |
 |---|---|
 | ![Street view of a town square full of people in the same orange coat and blue hat. One is marked "You", and the detective in a brown coat is walking past.](docs/undercover.jpg) | ![A museum seen from above without its roof. A guard stands on a floor vent next to somebody marked for tagging, and people behind walls show as grey figures.](docs/detective.jpg) |
