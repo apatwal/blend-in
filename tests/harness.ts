@@ -1,7 +1,7 @@
 /** Starts a real server for each test and connects headless players to it over WebSockets. */
 import { io, type Socket } from 'socket.io-client';
 import { afterEach, beforeEach, expect } from 'vitest';
-import { SETTING_LIMITS } from '../shared/constants';
+import { SETTING_LIMITS, type GameMode } from '../shared/constants';
 import type { ClientToServer, GameEvent, PracticeRole, PrivateRole, Result, Reveal, RoomState, Seat, ServerToClient } from '../shared/protocol';
 import { decodeSnapshot, type Snapshot } from '../shared/snapshot';
 import { dirOf } from '../shared/sim';
@@ -41,7 +41,7 @@ export class Client {
     clients.push(this);
   }
   private keep(r: Result<Seat>) { if (r.ok) this.seat = r; return r; }
-  create = async () => this.keep(await this.sock.emitWithAck('create', { name: this.name }));
+  create = async (mode?: GameMode) => this.keep(await this.sock.emitWithAck('create', { name: this.name, mode }));
   join = async (code: string) => this.keep(await this.sock.emitWithAck('join', { name: this.name, code }));
   resume = async (seat: Seat, takeover = true) => this.keep(await this.sock.emitWithAck('resume', { ...seat, takeover }));
   start = () => this.sock.emitWithAck('start');

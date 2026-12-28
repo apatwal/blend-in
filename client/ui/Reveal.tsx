@@ -1,5 +1,5 @@
-import { POINTS } from '../../shared/constants';
-import type { EndReason, RevealPlayer } from '../../shared/protocol';
+import { ASSASSIN_POINTS, POINTS } from '../../shared/constants';
+import type { EndReason, Reveal, RevealPlayer } from '../../shared/protocol';
 import { actions, joinNames } from '../net';
 import { useApp } from '../store';
 import { Practice } from './Lobby';
@@ -10,6 +10,7 @@ const HEADLINE: Record<EndReason, string> = {
   'no-guesses': 'Undercover wins',
   'detective-left': 'Round called off',
   'undercover-left': 'Round called off',
+  'assassin-time': 'Time’s up',
 };
 
 function story(reason: EndReason, detective: string, several: boolean, left: number): string {
@@ -20,6 +21,7 @@ function story(reason: EndReason, detective: string, several: boolean, left: num
     case 'no-guesses': return `${detective} ran out of guesses. The town would like an apology.`;
     case 'detective-left': return `${several ? 'The detectives' : 'The detective'} left. No points this time.`;
     case 'undercover-left': return 'Everyone undercover left. No points this time.';
+    case 'assassin-time': return 'Time’s up.';
   }
 }
 
@@ -30,12 +32,45 @@ const fate = (p: RevealPlayer) => {
   return p.fate === 'caught' ? `Caught after ${Math.round(p.caughtAt!)}s · ${errands}` : `Got away with it · ${errands}`;
 };
 
+function AssassinResults({ reveal }: { reveal: Reveal }) {
+  const me = useApp((s) => s.seat?.playerId);
+  const host = useApp((s) => s.room!.hostId === me);
+  const top = reveal.players[0];
+  const winners = top ? reveal.players.filter((p) => p.points === top.points) : [];
+  return (
+    <section className="reveal">
+      <div className="sign">
+        <h1>{winners.length > 1 ? 'It’s a tie' : top ? `${top.name} wins` : 'Round over'}</h1>
+        <ol className="results">
+          {reveal.players.map((p) => (
+            <li key={p.id}>
+              <div>
+                <b>{p.name}{p.id === me && <i> (you)</i>}</b>
+                <small>{p.assassin?.eliminations} eliminations · {p.assassin?.misses} misses · {p.assassin?.deaths} deaths</small>
+              </div>
+              <span>{p.points} pts</span>
+            </li>
+          ))}
+        </ol>
+        <p className="note">{ASSASSIN_POINTS.elimination} points per elimination. A miss or NPC hit costs {Math.abs(ASSASSIN_POINTS.miss)}.</p>
+        <div className="foot">
+          {host ? <div className="row">
+            <button className="btn big" onClick={() => void actions.start()}>Next round</button>
+            <button className="btn plain" onClick={() => actions.toLobby()}>Back to lobby</button>
+          </div> : <p className="note">Waiting for the host to start the next round.</p>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function RevealPanel() {
   const room = useApp((s) => s.room!);
   const reveal = useApp((s) => s.reveal);
   const me = useApp((s) => s.seat?.playerId);
   const spotlight = useApp((s) => s.spotlight);
   if (!reveal) return null;
+  if (reveal.outcome === 'assassin') return <AssassinResults reveal={reveal} />;
   const host = room.players.find((p) => p.id === room.hostId);
   const isHost = room.hostId === me;
   const detectives = reveal.players.filter((p) => p.role === 'detective').map((p) => p.name);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { COMPUTER_FRIENDS, COMPUTER_HIDERS, detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
+import { ASSASSIN_POINTS, ASSASSIN_RESPAWN, CAMP_RANGE, COMPUTER_FRIENDS, COMPUTER_HIDERS, detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
 import { MAP_IDS, WORLDS } from '../../shared/maps';
 import type { PracticeRole } from '../../shared/protocol';
 import { sound } from '../game/sound';
@@ -32,6 +32,8 @@ function SettingsList({ host }: { host: boolean }) {
   const here = useApp((s) => s.room!.players.filter((p) => p.connected).length);
   const change = (patch: Partial<Settings>) => { sound.click(); actions.settings(patch); };
   const really = detectivesFor(settings.detectives, here);
+  const assassin = useApp((s) => s.room!.mode === 'assassin');
+  const rows = ROWS.filter(({ key }) => !assassin || key === 'duration' || key === 'npcCount' || key === 'sprint');
   const small = useSmall();
   const row = (row: Row) => {
     if ('show' in row) {
@@ -71,13 +73,13 @@ function SettingsList({ host }: { host: boolean }) {
       </div>
       {small ? (
         <>
-          {here > 1 && <dl className="settings">{ROWS.filter((r) => r.key === 'computer').map(row)}</dl>}
-          <Fold title="Settings" note={`${clock(settings.duration)} · ${settings.npcCount} bots · ${settings.guesses} wrong guess${settings.guesses > 1 ? 'es' : ''}`}>
-            <dl className="settings">{ROWS.filter((r) => r.key !== 'computer').map(row)}</dl>
+          {!assassin && here > 1 && <dl className="settings">{ROWS.filter((r) => r.key === 'computer').map(row)}</dl>}
+          <Fold title="Settings" note={`${clock(settings.duration)} · ${settings.npcCount} bots${assassin ? '' : ` · ${settings.guesses} wrong guess${settings.guesses > 1 ? 'es' : ''}`}`}>
+            <dl className="settings">{rows.filter((r) => r.key !== 'computer').map(row)}</dl>
           </Fold>
         </>
-      ) : <dl className="settings">{ROWS.map(row)}</dl>}
-      {!settings.computer && settings.detectives > 1 && here > 1 && really < settings.detectives && (
+      ) : <dl className="settings">{rows.map(row)}</dl>}
+      {!assassin && !settings.computer && settings.detectives > 1 && here > 1 && really < settings.detectives && (
         <p className="note">With {here} players there {really === 1 ? 'will be one detective' : `will be ${really} detectives`}, so somebody is left to look for.</p>
       )}
     </>
@@ -140,8 +142,9 @@ export function Lobby() {
   const missing = Math.max(0, room.minPlayers - here.length);
   const waiting = here.filter((p) => !p.ready && p.id !== room.hostId);
   const { settings } = room;
+  const assassin = room.mode === 'assassin';
   const { jail } = WORLDS[settings.map];
-  const played = room.players.some((p) => p.score > 0);
+  const played = room.players.some((p) => p.score !== 0);
   const small = useSmall();
   const start = async () => {
     setStarting(true);
@@ -178,7 +181,7 @@ export function Lobby() {
         <div className="foot">
           {host && here.length === 1 && missing ? <Practice missing={missing} /> : host ? (
             <button className="btn big" onClick={() => void start()} disabled={starting || missing > 0 || waiting.length > 0}>
-              {missing ? `Waiting for ${missing} more player${missing > 1 ? 's' : ''}` : waiting.length ? `Waiting for ${waiting.length} to ready up` : 'Start the round'}
+              {missing ? `Waiting for ${missing} more player${missing > 1 ? 's' : ''}` : waiting.length ? `Waiting for ${waiting.length} to ready up` : assassin && here.length === 1 ? 'Play against bots' : 'Start the round'}
             </button>
           ) : (
             <button className={`btn big ${self?.ready ? 'plain' : ''}`} onClick={() => { sound.click(); actions.ready(!self?.ready); }}>
@@ -188,7 +191,15 @@ export function Lobby() {
         </div>
       </div>
 
-      <div className="rules">
+      {assassin ? <div className="rules">
+        <Fold title="Assassin">
+          <p>Everyone looks like the crowd. Find and shoot your opponents from first person. You get {ASSASSIN_POINTS.elimination} points per elimination and lose {Math.abs(ASSASSIN_POINTS.miss)} for a miss or an NPC hit.</p>
+          <p>You respawn after {ASSASSIN_RESPAWN} seconds. Highest score when time runs out wins. On your own, you face {COMPUTER_HIDERS} computer rivals.</p>
+          {touch
+            ? <p className="keys">Drag left to walk and right to aim. Tap Shoot to fire.</p>
+            : <p className="keys"><kbd>WASD</kbd> walk · <kbd>Mouse</kbd> aim · <kbd>Click</kbd> or <kbd>Space</kbd> shoot</p>}
+        </Fold>
+      </div> : <div className="rules">
         <Fold title="If you’re undercover">
           <p>You look exactly like every NPC. Run your four errands, dawdle, look bored. Last until the clock runs out.</p>
           <p>Get caught and it’s off to {jail.name}. A friend at the door can let everybody out.{settings.minimap && ' Your friends are green on your map.'}</p>
@@ -199,14 +210,14 @@ export function Lobby() {
         </Fold>
         <Fold title="If you’re the detective">
           <p>You see it all from above, and somebody out there is walking a little too purposefully. Get close and tag them, but not through a wall. Tag an innocent NPC and you lose a guess.</p>
-          <p>Walk your catch to {jail.name} within {TOW_SECONDS} seconds or they slip away. Hold everybody at once to win.{settings.camping > 0 && ` Hang around the door for ${settings.camping} seconds and ${jail.keeper} lets them all out.`}</p>
+          <p>Walk your catch to {jail.name} within {TOW_SECONDS} seconds or they slip away. Hold everybody at once to win.{settings.camping > 0 && ` Stay within ${CAMP_RANGE} metres of the door for ${settings.camping} seconds and ${jail.keeper} lets everyone out.`}</p>
           <p>NPCs never goof off. When you hear a boing, follow the marker.</p>
           <p>Floor vents take you across the map in a second. Stand on one, {touch ? 'face another and press Vent' : <>point at another and press <kbd>E</kbd></>}. Not with a prisoner.</p>
           {touch
             ? <p className="keys">Drag on the left to walk. Tap somebody to mark them, then press Tag.</p>
             : <p className="keys"><kbd>WASD</kbd> walk {settings.sprint && <><kbd>Shift</kbd> run </>}<kbd>Click</kbd> somebody to tag them <kbd>Space</kbd> tag the marked one <kbd>Q</kbd> switch <kbd>E</kbd> vent <kbd>Wheel</kbd> zoom</p>}
         </Fold>
-      </div>
+      </div>}
     </section>
   );
 }

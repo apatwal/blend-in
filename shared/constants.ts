@@ -5,6 +5,8 @@ export const TICK_RATE = 30;
 export const DT = 1 / TICK_RATE;
 /** A snapshot is broadcast every N ticks (15 per second). */
 export const SNAPSHOT_EVERY = 2;
+/** Remote characters are drawn slightly behind the server so their motion can be interpolated. */
+export const VIEW_DELAY_MS = 130;
 
 /** Directions a character can walk in. Fine enough to follow a camera, coarse enough to fit in a byte. */
 export const HEADINGS = 128;
@@ -27,8 +29,9 @@ export const VENT_COOLDOWN = 5;
 /** Goofing off: seconds of clowning, then of running away, then until it can be done again. */
 export const GOOF_SECONDS = 1.5;
 export const SPRINT_SECONDS = 2.4;
-/** Everybody's top speed, whether running away or running on stamina. */
+/** The standard sprint speed. Undercover players and their lookalike NPCs run faster. */
 export const RUN_SPEED = 4.9;
+export const UNDERCOVER_RUN_SPEED = RUN_SPEED * 1.3;
 /** Seconds of running in a full sprint bar, and seconds to fill an empty one. */
 export const STAMINA = 3;
 export const RECHARGE_SECONDS = 12;
@@ -60,9 +63,15 @@ export const TOW_SECONDS = 25;
 /** How near the jail door counts as delivered. */
 export const DOOR_RANGE = 1.9;
 /** How near the jail door counts as hanging about. */
-export const CAMP_RANGE = 8;
+export const CAMP_RANGE = 15;
 /** Share of the giggles that finishing an errand takes away. */
 export const ERRAND_CALM = 0.5;
+
+export type GameMode = 'blend-in' | 'assassin';
+export const ASSASSIN_RESPAWN = 5;
+export const ASSASSIN_SHOT_COOLDOWN = 1;
+export const ASSASSIN_POINTS = { elimination: 100, miss: -25 };
+export const ASSASSIN_EYE_HEIGHT = 1.42;
 
 export interface Settings {
   map: MapId;

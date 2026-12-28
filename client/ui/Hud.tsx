@@ -1,6 +1,7 @@
 import { useEffect, useRef, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import { kindInfo } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
+import type { Role } from '../../shared/protocol';
 import { buzz, controls } from '../game/controls';
 import { joinNames } from '../net';
 import { useApp, type Lesson } from '../store';
@@ -13,8 +14,8 @@ function Roster() {
   const computers = useApp((s) => s.room!.round!.computers);
   const players = [...people, ...computers.map((c) => ({ ...c, connected: true }))];
   const me = useApp((s) => s.seat?.playerId);
-  const order = { detective: 0, undercover: 1, towed: 2, jailed: 2, lobby: 3, spectating: 4 };
-  const tag = { detective: 'Detective', undercover: 'Undercover', towed: 'Caught', jailed: 'Locked up', spectating: 'Watching', lobby: '' };
+  const order = { detective: 0, undercover: 1, assassin: 1, towed: 2, jailed: 2, lobby: 3, spectating: 4 };
+  const tag = { detective: 'Detective', undercover: 'Undercover', assassin: 'Assassin', towed: 'Caught', jailed: 'Locked up', spectating: 'Watching', lobby: '' };
   return (
     <ul className="roster">
       {players.sort((a, b) => order[a.status] - order[b.status]).map((p) => (
@@ -113,7 +114,7 @@ function Case() {
 }
 
 /** One thing at a time, until they have done it once. */
-function Coach({ role }: { role: 'detective' | 'undercover' | 'spectator' }) {
+function Coach({ role }: { role: Role }) {
   const learned = useApp((s) => s.learned);
   const steps: { of: Lesson; say: string }[] = [
     { of: 'walk', say: 'Drag on the left to walk' },
@@ -236,7 +237,33 @@ function Pad() {
   return null;
 }
 
-export function Hud() {
+function AssassinHud() {
+  const touch = useApp((s) => s.touch);
+  const time = useApp((s) => s.timeLeft);
+  const score = useApp((s) => s.roundScore);
+  const respawn = useApp((s) => s.respawn);
+  const sprint = useApp((s) => s.room!.settings.sprint);
+  const looking = useApp((s) => s.looking);
+  const active = useApp((s) => s.role.role === 'assassin');
+  useEffect(() => () => { controls.run = false; }, []);
+  return (
+    <div className={`hud ${touch ? 'touch' : ''}`}>
+      <div className={`timer ${time <= 15 ? 'late' : ''}`} role="timer">
+        <small>Assassin</small>
+        <b>{clock(time)}</b>
+        <small>{score} pts</small>
+      </div>
+      {respawn > 0 ? <div className="assassin-respawn" role="status"><h2>Eliminated</h2><p>Respawning in {respawn}s</p></div> : active && <>
+        <div className="crosshair" aria-hidden />
+        {!touch && <div className="action"><p className="hint">{looking ? <><kbd>WASD</kbd> walk · <kbd>Mouse</kbd> aim · <kbd>Click</kbd> or <kbd>Space</kbd> shoot</> : <><kbd>Click</kbd> to look around</>}</p></div>}
+        {!touch && sprint && <Stamina />}
+        {touch && <div className="pad"><div className="side">{sprint && <RunButton />}</div><button className="act tag" {...press(() => controls.act())}>Shoot</button></div>}
+      </>}
+    </div>
+  );
+}
+
+function BlendInHud() {
   const touch = useApp((s) => s.touch);
   const phase = useApp((s) => s.room!.phase);
   const role = useApp((s) => s.role.role);
@@ -285,4 +312,9 @@ export function Hud() {
       {touch && <Pad />}
     </div>
   );
+}
+
+export function Hud() {
+  const assassin = useApp((s) => s.room!.mode === 'assassin');
+  return assassin ? <AssassinHud /> : <BlendInHud />;
 }

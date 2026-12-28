@@ -20,6 +20,8 @@ export interface AppState {
   message: string;
   /** Whole seconds left in the current phase. */
   timeLeft: number;
+  respawn: number;
+  roundScore: number;
   /** What E would do right now. */
   prompt: { label: string; onList: boolean; rescue: boolean } | null;
   /** 0..1 while the player's own character is busy with something. */
@@ -53,7 +55,7 @@ export const NO_ROLE: PrivateRole = { role: 'spectator', entity: null, objective
 
 let state: AppState = {
   link: 'connecting', resuming: false, seat: null, room: null, role: NO_ROLE, reveal: null, toasts: [], message: '',
-  timeLeft: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, stamina: { level: 1, winded: false }, camp: -1, vent: null, target: 'none', muted: false, looking: false, touch: false, spotlight: null,
+  timeLeft: 0, respawn: 0, roundScore: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, stamina: { level: 1, winded: false }, camp: -1, vent: null, target: 'none', muted: false, looking: false, touch: false, spotlight: null,
   learned: new Set((localStorage.getItem(LEARNED_KEY) ?? '').split(' ') as Lesson[]),
 };
 const listeners = new Set<() => void>();

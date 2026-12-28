@@ -1,13 +1,10 @@
-import { DETECTIVE_SPEED, DT, WALK_SPEED } from '../../shared/constants';
+import { DETECTIVE_SPEED, DT, RUN_SPEED, UNDERCOVER_RUN_SPEED, VIEW_DELAY_MS, WALK_SPEED } from '../../shared/constants';
 import type { Act } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
-import { RUN, type SelfState } from '../../shared/protocol';
+import { RUN, type Role, type SelfState } from '../../shared/protocol';
 import { makeBody, stepBody, visibleAct, type Body, type Dir } from '../../shared/sim';
 import { decodeSnapshot, type EntityState } from '../../shared/snapshot';
 import type { World } from '../../shared/world';
-
-/** How far in the past other characters are drawn, so there is always a next snapshot to glide towards. */
-const DELAY_MS = 130;
 
 interface Frame {
   /** Server time of the snapshot, ms. */
@@ -32,6 +29,7 @@ export class Live {
   slip = 0;
   /** Seconds until loitering detectives open the jail, or -1. */
   camp = -1;
+  respawn = 0;
   /** Whether this round has sprinting. */
   sprint = false;
   world: World = WORLDS.square;
@@ -55,9 +53,10 @@ export class Live {
     this.me = null;
     this.err = { x: 0, z: 0 };
     this.timeLeft = this.slip = this.custody = 0;
+    this.respawn = 0;
   }
 
-  onSnapshot(data: ArrayBuffer | Uint8Array, self: SelfState | null, now: number, detective: boolean) {
+  onSnapshot(data: ArrayBuffer | Uint8Array, self: SelfState | null, now: number, role: Role) {
     const snap = decodeSnapshot(data);
     if (snap.tick < this.lastTick) this.reset();
     this.lastTick = snap.tick;
@@ -68,15 +67,16 @@ export class Live {
     else this.clock += (sample - this.clock) * 0.08;
     this.frames.push({ time, entities: new Map(snap.entities.map((e) => [e.id, e])) });
     if (this.frames.length > 30) this.frames.shift();
-    this.reconcile(self, detective ? DETECTIVE_SPEED : WALK_SPEED);
+    this.reconcile(self, role);
   }
 
-  private reconcile(self: SelfState | null, speed: number) {
+  private reconcile(self: SelfState | null, role: Role) {
     this.custody = self?.[13] ?? 0;
     this.slip = self?.[14] ?? 0;
     this.camp = self?.[17] ?? -1;
+    this.respawn = self?.[19] ?? 0;
     // Somebody being led away has no say in it, so there is nothing to predict.
-    if (!self || this.custody === 1) {
+    if (!self || this.custody === 1 || this.respawn > 0) {
       this.me = null;
       this.pending = [];
       return;
@@ -85,7 +85,9 @@ export class Live {
     this.giggle = giggle;
     this.rest = rest;
     const before = this.me;
-    const me: Body = { ...makeBody(x, z, h, speed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint, stamina, winded: winded === 1, exit };
+    const speed = role === 'detective' ? DETECTIVE_SPEED : WALK_SPEED;
+    const runSpeed = role === 'undercover' ? UNDERCOVER_RUN_SPEED : RUN_SPEED;
+    const me: Body = { ...makeBody(x, z, h, speed, runSpeed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint, stamina, winded: winded === 1, exit };
     this.pending = this.pending.filter((p) => p.seq > ack);
     let last = { x, z };
     for (const p of this.pending) {
@@ -135,7 +137,7 @@ export class Live {
   view(now: number, myEntity: number | null): EntityState[] {
     const { frames } = this;
     if (!frames.length) return [];
-    const t = now + this.clock - DELAY_MS;
+    const t = now + this.clock - VIEW_DELAY_MS;
     let i = frames.length - 1;
     while (i > 0 && frames[i].time > t) i--;
     const a = frames[i];
@@ -145,7 +147,7 @@ export class Live {
     for (const e of a.entities.values()) {
       const n = b.entities.get(e.id);
       if (!n) continue;
-      if (e.id === myEntity && this.me) continue;
+      if (e.id === myEntity && (this.me || this.respawn > 0)) continue;
       out.push({ id: e.id, act: (k > 0.5 ? n.act : e.act) as Act, h: n.h, x: e.x + (n.x - e.x) * k, z: e.z + (n.z - e.z) * k });
     }
     if (this.me && myEntity !== null) {

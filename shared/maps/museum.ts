@@ -154,7 +154,7 @@ p.bench(21.6, 17.4, 3);
 
 // --- Vents ---
 p.vent('the portraits', -12.5, -12);
-p.vent('the sculptures', 10.4, -15);
+p.vent('the mural', 5, -9.5);
 p.vent('the light room', 10, 5.6);
 p.vent('the café', -13.8, 16.8);
 p.vent('the old bones', 10, 16.8);

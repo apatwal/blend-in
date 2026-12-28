@@ -1,5 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
-import { CODE_LENGTH, NAME_MAX, type Settings } from '../shared/constants';
+import { ASSASSIN_POINTS, CODE_LENGTH, NAME_MAX, type GameMode, type Settings } from '../shared/constants';
 import { WORLDS } from '../shared/maps';
 import type { ClientToServer, GameEvent, PracticeRole, Result, Seat, ServerToClient } from '../shared/protocol';
 import { buzz } from './game/controls';
@@ -83,7 +83,11 @@ socket.on('connect_error', () => setState({ link: 'offline' }));
 
 socket.on('room', (room) => {
   const before = getState().room;
-  setState({ room });
+  if (room.round?.number !== before?.round?.number) {
+    live.reset();
+    setState({ room, timeLeft: room.phase === 'playing' ? room.settings.duration : 0, respawn: 0, roundScore: 0 });
+  } else setState({ room });
+  live.world = WORLDS[room.round?.map ?? room.settings.map];
   if (before && room.players.length > before.players.length) sound.join();
   if (before?.phase !== room.phase) {
     if (room.phase === 'countdown') sound.roundStart();
@@ -97,10 +101,17 @@ socket.on('role', (role) => {
   setState({ role, prompt: null, progress: null, target: 'none' });
 });
 socket.on('snap', (data, self) => {
-  live.onSnapshot(data, self, performance.now(), getState().role.role === 'detective');
+  const state = getState();
+  live.onSnapshot(data, self, performance.now(), state.role.role);
   const timeLeft = Math.ceil(live.timeLeft);
-  const { room } = getState();
-  if (timeLeft === getState().timeLeft || !room) return;
+  const { room } = state;
+  if (!room) return;
+  if (room.mode === 'assassin' && self) {
+    const respawn = Math.ceil(live.respawn);
+    const roundScore = self[20] ?? 0;
+    if (respawn !== state.respawn || roundScore !== state.roundScore) setState({ respawn, roundScore });
+  }
+  if (timeLeft === state.timeLeft) return;
   setState({ timeLeft });
   if (room.phase === 'countdown' && timeLeft <= 3 && timeLeft > 0) sound.beep();
   if (room.phase === 'playing' && timeLeft <= 10 && timeLeft > 0) sound.tick();
@@ -122,8 +133,16 @@ socket.on('reveal', (reveal) => {
   setState({ reveal, spotlight: null, prompt: null, progress: null });
   if (!reveal) return;
   const mine = reveal.players.find((p) => p.id === getState().seat?.playerId);
-  const won = !mine || reveal.outcome === 'cancelled' || (mine.role === 'detective') === (reveal.outcome === 'detective');
+  const won = !mine || (reveal.outcome === 'assassin'
+    ? mine.points === reveal.players[0]?.points
+    : reveal.outcome === 'cancelled' || (mine.role === 'detective') === (reveal.outcome === 'detective'));
   setTimeout(() => (won ? sound.win() : sound.lose()), 500);
+});
+socket.on('shot', ({ volume, result }) => {
+  sound.shot(volume);
+  if (result === 'elimination') toast(`+${ASSASSIN_POINTS.elimination} · Opponent eliminated`, 'good');
+  else if (result === 'miss') toast(`${ASSASSIN_POINTS.miss} · Miss`, 'bad');
+  else if (result === 'down') toast('You were eliminated', 'bad');
 });
 socket.on('event', (e) => {
   for (const f of onGameEvent) f(e);
@@ -175,8 +194,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 export const actions = {
-  async create(name: string) {
-    const r = await request<Seat>((cb) => socket.emit('create', { name }, cb));
+  async create(name: string, mode: GameMode = 'blend-in') {
+    const r = await request<Seat>((cb) => socket.emit('create', { name, mode }, cb));
     return sit(r, name.trim().slice(0, NAME_MAX));
   },
   async join(name: string, code: string) {
@@ -212,6 +231,10 @@ export const actions = {
   },
   async tag(entity: number) {
     const r = await request((cb) => socket.emit('tag', entity, cb));
+    if (!r.ok) toast(r.error, 'bad');
+  },
+  async shoot(yaw: number, pitch: number) {
+    const r = await request((cb) => socket.emit('shoot', yaw, pitch, cb));
     if (!r.ok) toast(r.error, 'bad');
   },
 };
