@@ -35,7 +35,8 @@ export interface PublicRound {
   map: MapId;
   outfit: number;
   /** Detectives are always in plain sight, so their characters are no secret. */
-  detectives: { id: string; entity: number }[];
+  detectives: { id: string; entity: number; guessLimit: number; guessesLeft: number }[];
+  /** Unspent guesses for the whole detective team. */
   guessesLeft: number;
   undercoverLeft: number;
   /** Characters proven to be NPCs by a wrong guess. */
@@ -115,11 +116,15 @@ export type SelfState = [
   respawn?: number,
   /** The Assassin player's own score for this round. */
   score?: number,
+  /** Seconds until the Assassin player can shoot again. */
+  shotWait?: number,
 ];
 
 export interface ShotFeedback {
   volume: number;
-  result?: 'elimination' | 'miss' | 'down';
+  result?: 'elimination' | 'miss' | 'npc-hit' | 'down';
+  /** The last known position of a shooter who hit an NPC, sent to nearby rivals. */
+  alert?: { x: number; z: number };
 }
 
 /** What was pressed along with a direction. */

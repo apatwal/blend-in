@@ -6,7 +6,7 @@ A multiplayer party game for the browser. One player is the detective, watching 
 
 Friends join with a link, on a computer or a phone, up to 11 in a room. There is nothing to install and no account to make. You can also play alone against the computer, on either side.
 
-Choose **Assassin** on the home screen for first-person free-for-all on any of the same three maps. Everyone blends into the NPC crowd. Aim with the mouse or by dragging on the right, then click, press `Space`, or tap **Shoot**. Eliminations earn 100 points. Misses and NPC hits cost 25. Players respawn after 5 seconds, and the highest score when time runs out wins. Solo rounds add three computer rivals, and friends who join during a round spawn straight into the crowd.
+Choose **Assassin** on the home screen for a third-person free-for-all on any of the same three maps. Blend in by doing errands with `E` or **Do it**, and earn points by goofing off with `G` or **Goof**. A goof gives nearby opponents a sound and a marker. Aim with the mouse or by dragging on the right, then click, press `Space`, or tap **Shoot**. Eliminations earn 100 points. Misses and NPC hits cost 25. Hitting an NPC also gives nearby rivals a clue to where you fired and delays your next shot by 3 seconds. Players respawn after 5 seconds with their errands and points intact, and the highest score when time runs out wins. Solo rounds add three computer rivals, and friends who join during a round spawn straight into the crowd.
 
 | Undercover, in the crowd | The detective, from above |
 |---|---|
@@ -119,6 +119,7 @@ Phones work upright or sideways. Sideways shows more of what is around you.
 
 - The detective starts blindfolded for 8 seconds while everyone gets into character.
 - To tag somebody the detective has to be close, with no wall in between. A wrong guess costs one attempt, and that NPC is marked as cleared.
+- With multiple detectives, the team's wrong-guess allowance is multiplied by 1.75 and rounded up, then split as evenly as possible. Each detective can tag while they have guesses of their own. If someone leaves, their unspent guesses go to the remaining detectives.
 - Whoever gets caught is led to the map's jail, and friends can let them out again.
 - **The detective wins** by holding everybody at the same time. **Undercover wins** if anyone is still free when time runs out, or when the detective has no guesses left.
 - The next detective is whoever has done it least.
@@ -171,7 +172,7 @@ The host can change all of this in the lobby, and everything beyond the basics c
 |---|---|---|
 | Round length | 1–10 min | Longer |
 | Bots | 10–100 | Fewer |
-| Detectives | 1–4, sharing the wrong guesses. At least one player always stays undercover | More |
+| Detectives | 1–4, each with a share of the team's guesses. At least one player always stays undercover | More |
 | Computer detective | On or off. Shown once somebody has joined you | |
 | Wrong guesses | 1–10 | More |
 | Giggles after | 15–90 s, or never | Shorter |

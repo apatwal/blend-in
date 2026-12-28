@@ -70,6 +70,7 @@ export const ERRAND_CALM = 0.5;
 export type GameMode = 'blend-in' | 'assassin';
 export const ASSASSIN_RESPAWN = 5;
 export const ASSASSIN_SHOT_COOLDOWN = 1;
+export const ASSASSIN_NPC_HIT_COOLDOWN = 3;
 export const ASSASSIN_POINTS = { elimination: 100, miss: -25 };
 export const ASSASSIN_EYE_HEIGHT = 1.42;
 
@@ -124,6 +125,13 @@ export const POINTS = {
 
 /** How many detectives there will really be with this many players. */
 export const detectivesFor = (wanted: number, players: number) => Math.max(1, Math.min(wanted, players - 1));
+
+export const DETECTIVE_TEAM_GUESS_MULTIPLIER = 1.75;
+
+export function detectiveGuessBudget(base: number, detectives: number): number {
+  if (!detectives) return 0;
+  return detectives === 1 ? base : Math.ceil(base * DETECTIVE_TEAM_GUESS_MULTIPLIER);
+}
 
 /** Everyone in town wears the same outfit; the outfit changes every round. */
 export const OUTFIT_COUNT = 6;

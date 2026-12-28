@@ -47,12 +47,13 @@ function AssassinResults({ reveal }: { reveal: Reveal }) {
               <div>
                 <b>{p.name}{p.id === me && <i> (you)</i>}</b>
                 <small>{p.assassin?.eliminations} eliminations · {p.assassin?.misses} misses · {p.assassin?.deaths} deaths</small>
+                <small>{p.objectivesDone}/{p.objectivesTotal} errands · {p.goofs} goof-offs</small>
               </div>
               <span>{p.points} pts</span>
             </li>
           ))}
         </ol>
-        <p className="note">{ASSASSIN_POINTS.elimination} points per elimination. A miss or NPC hit costs {Math.abs(ASSASSIN_POINTS.miss)}.</p>
+        <p className="note">{ASSASSIN_POINTS.elimination} points per elimination, {POINTS.objective} per errand, {POINTS.allObjectives} for finishing the list, and {POINTS.goof} per goof-off ({POINTS.goofClose} near a rival). A miss or NPC hit costs {Math.abs(ASSASSIN_POINTS.miss)}.</p>
         {host ? <div className="row">
           <button className="btn big" onClick={() => void actions.start()}>Next round</button>
           <button className="btn plain" onClick={() => actions.toLobby()}>Back to lobby</button>

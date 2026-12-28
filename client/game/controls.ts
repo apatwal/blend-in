@@ -7,6 +7,8 @@ import { getState, setState } from '../store';
 export const controls = {
   /** Interact, or tag the marked character. */
   act: () => {},
+  /** Fire at the crosshair. */
+  shoot: () => {},
   /** Jump about and pull a face. */
   goof: () => {},
   /** Hold down to run. */

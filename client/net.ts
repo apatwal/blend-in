@@ -1,5 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
-import { ASSASSIN_POINTS, CODE_LENGTH, NAME_MAX, type GameMode, type Settings } from '../shared/constants';
+import { ASSASSIN_NPC_HIT_COOLDOWN, ASSASSIN_POINTS, CODE_LENGTH, NAME_MAX, type GameMode, type Settings } from '../shared/constants';
 import { WORLDS } from '../shared/maps';
 import type { ClientToServer, GameEvent, PracticeRole, Result, Seat, ServerToClient } from '../shared/protocol';
 import { Live } from './game/live';
@@ -21,7 +21,8 @@ export const live = new Live((seq, dir, press) => {
 });
 
 /** Things that happen in the square and need drawing, not storing. */
-export const onGameEvent = new Set<(e: GameEvent) => void>();
+export type VisualEvent = GameEvent | { type: 'npc-hit'; x: number; z: number };
+export const onGameEvent = new Set<(e: VisualEvent) => void>();
 
 // A seat belongs to a tab: sessionStorage survives a reload, and lets several tabs be several players.
 // The copy in localStorage only backs the "rejoin" offer after a tab was closed.
@@ -84,7 +85,7 @@ socket.on('room', (room) => {
   const before = getState().room;
   if (room.round?.number !== before?.round?.number) {
     live.reset();
-    setState({ room, timeLeft: room.phase === 'playing' ? room.settings.duration : 0, respawn: 0, roundScore: 0 });
+    setState({ room, timeLeft: room.phase === 'playing' ? room.settings.duration : 0, respawn: 0, roundScore: 0, shotWait: 0 });
   } else setState({ room });
   live.world = WORLDS[room.round?.map ?? room.settings.map];
   if (before && room.players.length > before.players.length) sound.join();
@@ -105,7 +106,8 @@ socket.on('snap', (data, self) => {
   if (room.mode === 'assassin' && self) {
     const respawn = Math.ceil(live.respawn);
     const roundScore = self[20] ?? 0;
-    if (respawn !== state.respawn || roundScore !== state.roundScore) setState({ respawn, roundScore });
+    const shotWait = Math.ceil(self[21] ?? 0);
+    if (respawn !== state.respawn || roundScore !== state.roundScore || shotWait !== state.shotWait) setState({ respawn, roundScore, shotWait });
   }
   if (timeLeft === state.timeLeft) return;
   setState({ timeLeft });
@@ -121,6 +123,7 @@ const jail = () => WORLDS[getState().room!.settings.map].jail;
 export const joinNames = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 socket.on('rescued', (points) => toast(`+${points} for the rescue. Now scatter!`, 'good'));
 socket.on('goofed', (points) => {
+  if (getState().role.role === 'assassin') sound.goof(false);
   toast(points ? `+${points} for cheek. Now run!` : 'You cracked up! Run!', points ? 'good' : 'bad');
 });
 socket.on('reveal', (reveal) => {
@@ -132,16 +135,24 @@ socket.on('reveal', (reveal) => {
     : reveal.outcome === 'cancelled' || (mine.role === 'detective') === (reveal.outcome === 'detective'));
   setTimeout(() => (won ? sound.win() : sound.lose()), 500);
 });
-socket.on('shot', ({ volume, result }) => {
+socket.on('shot', ({ volume, result, alert }) => {
   sound.shot(volume);
+  if (alert) for (const f of onGameEvent) f({ type: 'npc-hit', ...alert });
   if (result === 'elimination') toast(`+${ASSASSIN_POINTS.elimination} · Opponent eliminated`, 'good');
+  else if (result === 'npc-hit') {
+    setState({ shotWait: ASSASSIN_NPC_HIT_COOLDOWN });
+    toast(`${ASSASSIN_POINTS.miss} · NPC hit. Shoot again in ${ASSASSIN_NPC_HIT_COOLDOWN}s.`, 'bad');
+  }
   else if (result === 'miss') toast(`${ASSASSIN_POINTS.miss} · Miss`, 'bad');
   else if (result === 'down') toast('You were eliminated', 'bad');
 });
 socket.on('event', (e) => {
   for (const f of onGameEvent) f(e);
   if (e.type === 'notice') toast(e.text);
-  else if (e.type === 'goof') sound.goof(getState().role.role === 'detective');
+  else if (e.type === 'goof') {
+    const { role } = getState().role;
+    sound.goof(role === 'detective' || role === 'assassin');
+  }
   else if (e.type === 'vent') return;
   else if (e.type === 'jailed') {
     toast(`${joinNames(e.names)} ${e.names.length > 1 ? 'are' : 'is'} in ${jail().name}.`);

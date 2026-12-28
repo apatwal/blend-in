@@ -264,7 +264,14 @@ export class Room {
   }
 
   private begin(round: Round | AssassinRound) {
+    round.onObjective = (id, index) => this.players.find((p) => p.id === id)?.socket?.emit('objective', index);
     if (round.mode === 'blend-in') this.connectBlendInEvents(round);
+    else round.onGoof = (id, x, z, points, witnesses) => {
+      for (const p of this.players) {
+        if (p.id === id) p.socket?.emit('goofed', points);
+        else if (witnesses.includes(p.id)) p.socket?.emit('event', { type: 'goof', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
+      }
+    };
     this.round = round;
     this.lastReveal = null;
     for (const p of this.players) {
@@ -276,7 +283,6 @@ export class Room {
   }
 
   private connectBlendInEvents(round: Round) {
-    round.onObjective = (id, index) => this.players.find((p) => p.id === id)?.socket?.emit('objective', index);
     round.onGoof = (id, x, z, points) => {
       this.event({ type: 'goof', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 });
       this.players.find((p) => p.id === id)?.socket?.emit('goofed', points);
@@ -391,7 +397,7 @@ export class Room {
     let role: PrivateRole = { role: 'spectator', entity: null, objectives: [], friends: [] };
     if (round?.mode === 'assassin') {
       const part = round.parts.get(player.id);
-      if (part && !part.left) role = { ...role, role: 'assassin', entity: part.entity };
+      if (part && !part.left) role = { ...role, role: 'assassin', entity: part.entity, objectives: part.objectives };
     } else if (round) {
       const part = round.parts.get(player.id);
       if (part && !part.left) role = { role: part.detective ? 'detective' : 'undercover', entity: part.entity, objectives: part.objectives, friends: round.friendsOf(part) };

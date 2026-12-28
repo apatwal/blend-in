@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { ASSASSIN_EYE_HEIGHT, ASSASSIN_SHOT_COOLDOWN, DETECTIVE_SPEED, DT, STAMINA, TAG_RANGE, VENT_RANGE, VENT_SECONDS } from '../../shared/constants';
+import { crosshairAim, shotTarget } from '../../shared/assassin-aim';
+import { ASSASSIN_EYE_HEIGHT, ASSASSIN_NPC_HIT_COOLDOWN, ASSASSIN_SHOT_COOLDOWN, DETECTIVE_SPEED, DT, STAMINA, TAG_RANGE, VENT_RANGE, VENT_SECONDS } from '../../shared/constants';
 import { Act, kindInfo, type Slot } from '../../shared/map';
 import { worldOf, type MapId } from '../../shared/maps';
-import { Press, type GameEvent } from '../../shared/protocol';
+import { Press } from '../../shared/protocol';
 import { DIR_ANGLE, dirOf, Stage, visibleAct, wrap, type Dir } from '../../shared/sim';
 import type { EntityState } from '../../shared/snapshot';
 import { Town } from '../../shared/town';
-import { actions, live, onGameEvent } from '../net';
-import { getState, setState } from '../store';
+import { actions, live, onGameEvent, type VisualEvent } from '../net';
+import { getState, ownDetective, setState } from '../store';
 import { Rig } from './camera';
 import { Awake, controls, isTouch, Stick, watchInputKind } from './controls';
 import { Minimap, type Dot } from './minimap';
@@ -21,6 +22,8 @@ import { SquareScenery } from './square';
 
 /** Radians per pixel of a finger. The mouse has its own. */
 const FINGER_SPEED = 0.0075;
+const ASSASSIN_CAMERA_LENGTH = 3.6;
+const ASSASSIN_MAX_PITCH = 0.55;
 /** Vertical field of view, and the least the horizontal one may be: upright phones would otherwise see a sliver. */
 const FOV = 60;
 const LEAST_WIDE = 50;
@@ -77,7 +80,7 @@ export class Engine {
   private readonly keys = new Set<string>();
   private pressed: Press = Press.None;
   /** Where somebody was goofing off a moment ago. */
-  private alerts: { x: number; z: number; at: number; text: string }[] = [];
+  private alerts: { x: number; z: number; at: number; duration: number; text: string }[] = [];
   private readonly minimap = new Minimap();
   private minimapAt = 0;
   private readonly mouse: Mouse;
@@ -161,15 +164,17 @@ export class Engine {
     this.stick = new Stick(stickBase);
     this.awake = new Awake(signal);
     controls.act = this.act;
+    controls.shoot = this.shoot;
     controls.goof = this.goof;
     controls.next = () => this.cycleTarget();
     controls.vent = this.vent;
     this.mouse = new Mouse(host, signal);
-    this.mouse.onLook = (right, down) => this.rig.look(right, down);
+    this.mouse.onLook = this.look;
     this.mouse.onPoint = () => { this.lockedId = null; };
     this.mouse.onClick = () => {
       // A click on nobody is not a guess at whoever happens to be nearest.
       if (this.hunting) this.tryTag(this.pointedAt());
+      else if (this.assassin) this.shoot();
       else this.act();
     };
     host.addEventListener('pointermove', (e) => { if (isTouch(e)) this.touchMove(e); }, { signal });
@@ -230,10 +235,14 @@ export class Engine {
   }
   private get hunting() {
     const s = getState();
-    return s.room?.phase === 'playing' && s.role.role === 'detective';
+    return s.room?.phase === 'playing' && s.role.role === 'detective' && ownDetective(s)?.guessesLeft !== 0;
   }
 
   // ---- Input ----
+
+  private look = (right: number, down: number) => {
+    this.rig.look(right, down, this.assassin ? ASSASSIN_MAX_PITCH : undefined);
+  };
 
   private onKey = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -242,25 +251,31 @@ export class Engine {
     if (e.code in MOVE_KEYS || e.code === 'Space' || e.code === 'Tab') e.preventDefault();
     if (e.repeat) return;
     this.keys.add(e.code);
-    if (e.code in MOVE_KEYS || ['Space', 'Tab', 'KeyE', 'KeyQ', 'KeyV'].includes(e.code)) this.mouse.grab();
+    if (e.code in MOVE_KEYS || ['Space', 'Tab', 'KeyE', 'KeyQ', 'KeyV'].includes(e.code) || (e.code === 'KeyG' && this.assassin)) this.mouse.grab();
     if (e.code === 'KeyE' && this.ventTo !== null) this.vent();
-    else if ((e.code === 'KeyE' && !this.assassin) || (e.code === 'Space' && (this.hunting || this.assassin))) this.act();
-    else if (e.code === 'Space') this.goof();
+    else if (e.code === 'KeyE' || (e.code === 'Space' && this.hunting)) this.act();
+    else if (e.code === 'Space' && this.assassin) this.shoot();
+    else if (e.code === 'Space' || (e.code === 'KeyG' && this.assassin)) this.goof();
     if ((e.code === 'KeyQ' || e.code === 'Tab') && this.hunting) this.cycleTarget();
     if (e.code === 'KeyV' && !this.above && !this.assassin) this.rig.toggle();
   };
 
-  /** What E, Space or the on-screen button does. */
+  private shoot = () => {
+    const { room, role, shotWait } = getState();
+    const now = performance.now();
+    if (room?.phase !== 'playing' || role.role !== 'assassin' || !live.me || live.me.goof > 0 || shotWait || now - this.lastShot < ASSASSIN_SHOT_COOLDOWN * 1000) return;
+    this.lastShot = now;
+    const { x, y, z } = this.camera.position;
+    const { x: dx, y: dy, z: dz } = this.camera.getWorldDirection(v);
+    const targets = this.entities.filter((e) => e.id !== role.entity).map(shotTarget);
+    const { yaw, pitch } = crosshairAim(this.world, { x, y, z, dx, dy, dz }, live.me, targets);
+    void actions.shoot(yaw, pitch);
+  };
+
   private act = () => {
-    if (this.assassin) {
-      const now = performance.now();
-      if (getState().room?.phase !== 'playing' || getState().role.role !== 'assassin' || !live.me || live.respawn || now - this.lastShot < ASSASSIN_SHOT_COOLDOWN * 1000) return;
-      this.lastShot = now;
-      void actions.shoot(this.rig.yaw, this.rig.pitch);
-      return;
-    }
+    const { role } = getState();
     if (this.hunting) this.tryTag(this.targetId);
-    else if (this.inRound && getState().role.role === 'undercover') {
+    else if (this.inRound && (role.role === 'undercover' || (role.role === 'assassin' && live.me))) {
       this.pressed = Press.Interact;
       if (getState().prompt) sound.interact();
     }
@@ -273,7 +288,8 @@ export class Engine {
   };
 
   private goof = () => {
-    if (getState().room?.phase === 'playing' && getState().role.role === 'undercover' && live.rest <= 0) this.pressed = Press.Goof;
+    const { room, role } = getState();
+    if (room?.phase === 'playing' && live.rest <= 0 && (role.role === 'undercover' || (role.role === 'assassin' && live.me))) this.pressed = Press.Goof;
   };
 
   // The left side of the screen walks, the rest looks around. A tap marks a character and two fingers zoom.
@@ -301,7 +317,7 @@ export class Engine {
     if (e.pointerId === this.stick.pointer) return this.stick.move(e.clientX, e.clientY);
     const f = this.fingers.get(e.pointerId);
     if (!f) return;
-    if (this.fingers.size === 1 && !this.above) this.rig.look((e.clientX - f.x) * FINGER_SPEED, (e.clientY - f.y) * FINGER_SPEED);
+    if (this.fingers.size === 1 && !this.above) this.look((e.clientX - f.x) * FINGER_SPEED, (e.clientY - f.y) * FINGER_SPEED);
     f.x = e.clientX;
     f.y = e.clientY;
     const now = this.spread();
@@ -483,14 +499,17 @@ export class Engine {
     if (id !== null) void actions.tag(id);
   }
 
-  private onEvent = (e: GameEvent) => {
+  private onEvent = (e: VisualEvent) => {
+    if (e.type === 'npc-hit') {
+      this.alerts.push({ x: e.x, z: e.z, at: performance.now(), duration: ASSASSIN_NPC_HIT_COOLDOWN * 1000, text: 'NPC shot here' });
+    }
     if (e.type === 'goof') {
-      this.alerts.push({ x: e.x, z: e.z, at: performance.now(), text: 'Somebody’s goofing off!' });
+      this.alerts.push({ x: e.x, z: e.z, at: performance.now(), duration: ALERT_TIME, text: 'Somebody’s goofing off!' });
       this.burst(e.x, e.z, 12, ['#ffb52e', '#fff3d9', '#ee8fa5']);
     }
     if (e.type === 'escape') {
       this.burst(e.x, e.z, 50, ['#ffb52e', '#fff3d9', '#9fe0b8']);
-      if (getState().role.role === 'detective') this.alerts.push({ x: e.x, z: e.z, at: performance.now(), text: e.how === 'slipped' ? 'They slipped away!' : 'Jailbreak!' });
+      if (getState().role.role === 'detective') this.alerts.push({ x: e.x, z: e.z, at: performance.now(), duration: ALERT_TIME, text: e.how === 'slipped' ? 'They slipped away!' : 'Jailbreak!' });
     }
     if (e.type === 'vent') {
       // Both lids rattle. Whoever is near the second one has a moment to look innocent.
@@ -639,6 +658,7 @@ export class Engine {
       this.sleuth.forget();
       this.keys.clear();
       this.alerts = [];
+      this.pressed = Press.None;
       this.following = null;
       this.lastShot = -Infinity;
       if (this.assassin) this.free.set(this.world.start.x, 0, this.world.start.z);
@@ -647,7 +667,7 @@ export class Engine {
     if (!this.inRound && this.stick.pointer !== null) this.stick.end();
     if (!this.inRound) this.fingers.clear();
     this.mouse.want(!this.inRound ? null : this.above ? 'point' : 'look');
-    this.rig.look(this.mouse.drift(dt), 0);
+    this.look(this.mouse.drift(dt), 0);
     const { looking } = this.mouse;
     if (looking !== s.looking) {
       setState({ looking });
@@ -659,6 +679,7 @@ export class Engine {
     if (isLive) {
       this.crowd.setOutfit(room.round!.outfit, this.map);
       if (this.inRound) {
+        if (this.assassin && !live.me) this.pressed = Press.None;
         const dir = this.direction();
         live.sprint = room.settings.sprint;
         live.advance(dt, dir, this.running, () => {
@@ -677,7 +698,7 @@ export class Engine {
     this.moveCamera(dt, now, list);
     // Somebody standing right where the camera is would fill the screen with the back of their head.
     const { x: cx, y: cy, z: cz } = this.camera.position;
-    const drawn = list.filter((e) => (e.id === this.following ? !this.assassin && (this.above || !this.rig.inside) : cy > 2 || Math.hypot(e.x - cx, e.z - cz) > 0.45));
+    const drawn = list.filter((e) => (e.id === this.following ? this.above || !this.rig.inside : cy > 2 || Math.hypot(e.x - cx, e.z - cz) > 0.45));
     const detectives = new Set(isLive ? room.round!.detectives.map((d) => d.entity) : []);
     // From above, walls hide whoever is right behind them.
     const { above } = this;
@@ -737,14 +758,14 @@ export class Engine {
       if (me && live.me) {
         if (this.following !== me.id) {
           rig.yaw = me.h;
-          rig.pitch = 0;
+          rig.pitch = 0.2;
         }
         this.following = me.id;
         this.free.set(me.x, 0, me.z);
       } else this.following = null;
-      rig.aim(camera, this.free.x, ASSASSIN_EYE_HEIGHT, this.free.z, 0);
+      rig.follow(camera, this.world, this.free.x, this.free.z, dt, ASSASSIN_CAMERA_LENGTH);
       focus.set(this.free.x, ASSASSIN_EYE_HEIGHT, this.free.z);
-      pose.distance = 0;
+      pose.distance = ASSASSIN_CAMERA_LENGTH;
       pose.yaw = rig.yaw;
       pose.pitch = rig.pitch;
     } else if (me) {
@@ -882,8 +903,8 @@ export class Engine {
         if (e && this.legible(e)) this.label(`p${p.entity}`, p.name, 'name caught', e.x, 1.95, e.z);
       }
       this.jailSigns(role.role);
-      if (me && role.role === 'undercover') {
-        if (now - this.roundStartedAt < 6000 && !this.rig.inside) this.label('you', 'You', 'you', me.x, 1.9, me.z);
+      if (me && (role.role === 'undercover' || role.role === 'assassin')) {
+        if (role.role === 'undercover' && now - this.roundStartedAt < 6000 && !this.rig.inside) this.label('you', 'You', 'you', me.x, 1.9, me.z);
         const body = live.me;
         if (body?.stage === Stage.Acting) {
           const k = kindInfo(this.world.slots[body.slot].kind);
@@ -914,7 +935,7 @@ export class Engine {
         }
       }
       // The detective is told where it happened. By the time they get there, the clown has moved on.
-      this.alerts = this.alerts.filter((a) => now - a.at < ALERT_TIME);
+      this.alerts = this.alerts.filter((a) => now - a.at < a.duration);
       if (role.role !== 'undercover' && phase === 'playing') {
         for (const a of this.alerts) this.label(`g${a.at}`, a.text, 'alert', a.x, 2.2, a.z, true);
       }

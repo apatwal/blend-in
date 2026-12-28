@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ASSASSIN_POINTS, ASSASSIN_RESPAWN, CAMP_RANGE, COMPUTER_FRIENDS, COMPUTER_HIDERS, detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
+import { ASSASSIN_NPC_HIT_COOLDOWN, ASSASSIN_POINTS, ASSASSIN_RESPAWN, CAMP_RANGE, COMPUTER_FRIENDS, COMPUTER_HIDERS, detectiveGuessBudget, detectivesFor, OBJECTIVES_PER_PLAYER, POINTS, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
 import { MAP_IDS, WORLDS } from '../../shared/maps';
 import type { PracticeRole } from '../../shared/protocol';
 import { sound } from '../game/sound';
@@ -24,6 +24,7 @@ const ROWS: Row[] = [
   { key: 'minimap', label: 'Minimap' },
   { key: 'camping', label: 'Jail camping limit', show: seconds('None') },
 ];
+const ASSASSIN_SETTINGS: Row['key'][] = ['duration', 'npcCount', 'giggles', 'calm', 'sprint'];
 
 function SettingsList({ host }: { host: boolean }) {
   const settings = useApp((s) => s.room!.settings);
@@ -32,6 +33,7 @@ function SettingsList({ host }: { host: boolean }) {
   const change = (patch: Partial<Settings>) => { sound.click(); actions.settings(patch); };
   const really = detectivesFor(settings.detectives, here);
   const assassin = useApp((s) => s.room!.mode === 'assassin');
+  const detectiveCount = settings.computer ? settings.detectives : really;
   return (
     <>
       <div className="maps" role="radiogroup" aria-label="Map">
@@ -40,7 +42,7 @@ function SettingsList({ host }: { host: boolean }) {
         ))}
       </div>
       <dl className="settings">
-        {ROWS.filter(({ key }) => !assassin || key === 'duration' || key === 'npcCount' || key === 'sprint').map((row) => {
+        {ROWS.filter(({ key }) => !assassin || ASSASSIN_SETTINGS.includes(key)).map((row) => {
           if ('show' in row) {
             const { min, max, step } = limits[row.key];
             const v = settings[row.key];
@@ -70,6 +72,7 @@ function SettingsList({ host }: { host: boolean }) {
           );
         })}
       </dl>
+      {!assassin && detectiveCount > 1 && <p className="note">{detectiveGuessBudget(settings.guesses, detectiveCount)} total guesses split as evenly as possible between {detectiveCount} detectives.</p>}
       {!assassin && !settings.computer && settings.detectives > 1 && here > 1 && really < settings.detectives && (
         <p className="note">With {here} players there {really === 1 ? 'will be one detective' : `will be ${really} detectives`}, so somebody is left to look for.</p>
       )}
@@ -180,11 +183,13 @@ export function Lobby() {
       {assassin ? <div className="rules">
         <div>
           <h2>Assassin</h2>
-          <p>Everyone looks like the crowd. Find and shoot your opponents from first person. You get {ASSASSIN_POINTS.elimination} points per elimination and lose {Math.abs(ASSASSIN_POINTS.miss)} for a miss or an NPC hit.</p>
+          <p>Everyone looks like the crowd. Find your opponents and aim with the crosshair in the over-the-shoulder view. You get {ASSASSIN_POINTS.elimination} points per elimination and lose {Math.abs(ASSASSIN_POINTS.miss)} for a miss or an NPC hit.</p>
+          <p>Hit an NPC and nearby rivals get a clue to where you fired. You have to wait {ASSASSIN_NPC_HIT_COOLDOWN} seconds to shoot again.</p>
+          <p>Blend in by doing {OBJECTIVES_PER_PLAYER} errands for {POINTS.objective} points each. Goof off for {POINTS.goof} points, or {POINTS.goofClose} near an opponent. Nearby players hear it and get a marker where it happened.{settings.giggles > 0 && <> Hold it in too long and you’ll crack up for no points.{settings.calm && ' Errands calm your giggles.'}</>}</p>
           <p>You respawn after {ASSASSIN_RESPAWN} seconds. Highest score when time runs out wins. On your own, you face {COMPUTER_HIDERS} computer rivals.</p>
           {touch
-            ? <p className="keys">Drag left to walk and right to aim. Tap Shoot to fire.</p>
-            : <p className="keys"><kbd>WASD</kbd> walk · <kbd>Mouse</kbd> aim · <kbd>Click</kbd> or <kbd>Space</kbd> shoot</p>}
+            ? <p className="keys">Drag left to walk and right to aim. Tap Do it for an errand, Goof to pull a face, or Shoot to fire.</p>
+            : <p className="keys"><kbd>WASD</kbd> walk · <kbd>Mouse</kbd> aim · <kbd>E</kbd> interact · <kbd>G</kbd> goof · <kbd>Click</kbd> or <kbd>Space</kbd> shoot</p>}
         </div>
       </div> : <div className="rules">
         <div>

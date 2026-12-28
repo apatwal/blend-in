@@ -1,9 +1,10 @@
 import { useEffect, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { detectiveGuessBudget } from '../../shared/constants';
 import { kindInfo } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
 import { controls } from '../game/controls';
 import { joinNames } from '../net';
-import { useApp } from '../store';
+import { ownDetective, useApp } from '../store';
 import { clock } from './Lobby';
 
 const useJail = () => WORLDS[useApp((s) => s.room!.round!.map)].jail;
@@ -32,7 +33,7 @@ function Giggles() {
   const { left, rest } = useApp((s) => s.giggle);
   const every = useApp((s) => s.room!.settings.giggles);
   const playing = useApp((s) => s.room!.phase === 'playing');
-  if (!every) return null;
+  if (!every || (playing && left < 0)) return null;
   const full = playing ? Math.min(1, 1 - left / (every * 1.1)) : 0;
   return (
     <div className={`giggles ${playing && left <= 10 ? 'soon' : ''}`}>
@@ -93,7 +94,11 @@ function Case() {
   const camp = useApp((s) => s.camp);
   const jail = useJail();
   const inside = round.prisoners.filter((p) => p.jailed).length;
-  const total = useApp((s) => s.room!.settings.guesses);
+  const base = useApp((s) => s.room!.settings.guesses);
+  const mine = useApp(ownDetective);
+  const total = mine?.guessLimit ?? detectiveGuessBudget(base, round.detectives.length);
+  const left = mine?.guessesLeft ?? round.guessesLeft;
+  const individual = mine && round.detectives.length > 1;
   return (
     <div className="card">
       <h2>The case</h2>
@@ -101,10 +106,13 @@ function Case() {
       {inside > 0 && <p className="held">{inside} in {jail.name}</p>}
       {slip > 0 && <p className="held soon">Slipping away in {slip}s</p>}
       {camp >= 0 && camp <= 20 && <p className="held soon">Move along, or {jail.keeper} lets everyone out in {camp}s</p>}
-      <div className="pips" role="img" aria-label={`${round.guessesLeft} of ${total} wrong guesses left`}>
-        {Array.from({ length: total }, (_, i) => <i key={i} className={i < round.guessesLeft ? '' : 'spent'} />)}
+      <div className="pips" role="img" aria-label={`${left} of ${total} wrong guesses left${individual ? ' for you' : ''}`}>
+        {Array.from({ length: total }, (_, i) => <i key={i} className={i < left ? '' : 'spent'} />)}
       </div>
-      <p>{round.guessesLeft === 1 ? 'One more mistake and it’s over.' : `${round.guessesLeft} wrong guesses left`}</p>
+      {individual ? <>
+        <p className="guess-count">{left} {left === 1 ? 'guess' : 'guesses'} left for you</p>
+        <p className="guess-count">{round.guessesLeft} left across the team</p>
+      </> : <p className="guess-count">{left === 1 ? 'One more mistake and it’s over.' : `${left} wrong guesses left`}</p>}
     </div>
   );
 }
@@ -118,13 +126,15 @@ function Action() {
   const custody = useApp((s) => s.custody);
   const looking = useApp((s) => s.looking);
   const vent = useApp((s) => s.vent);
+  const outOfGuesses = useApp((s) => ownDetective(s)?.guessesLeft === 0);
   const look = looking ? <><kbd>Mouse</kbd> look</> : <><kbd>Click</kbd> to look around</>;
   const free = looking && <> · <kbd>Esc</kbd> free the cursor</>;
   if (role === 'detective') {
     const crawl = vent && !vent.wait && !vent.towing && <>{!touch && <kbd>E</kbd>} Vent to {vent.to}</>;
-    if (vent && target !== 'ready') {
+    if (vent && (target !== 'ready' || outOfGuesses)) {
       return <p className={`prompt ${crawl ? 'hot' : 'cold'}`}>{crawl || (vent.towing ? 'No room in the vent for two' : `Vent again in ${vent.wait}s`)}</p>;
     }
+    if (outOfGuesses) return <p className="prompt cold">You’re out of guesses</p>;
     if (target === 'none') {
       return touch
         ? <p className="hint">Drag on the left to walk · tap somebody to mark them · pinch to zoom</p>
@@ -151,6 +161,7 @@ function Action() {
   if (custody.state === 1) return <p className="prompt cold">You’ll slip free in {custody.slip}s</p>;
   if (custody.state === 2) return <p className="hint">{touch ? 'Drag to pace up and down' : <><kbd>WASD</kbd> pace up and down · <kbd>Space</kbd> pull a face</>}</p>;
   if (prompt) return <p className={`prompt ${prompt.onList || prompt.rescue ? 'hot' : ''}`}>{!touch && <kbd>E</kbd>} {prompt.label}{prompt.rescue ? <em>rescue</em> : prompt.onList && <em>on your list</em>}</p>;
+  if (role === 'assassin') return touch ? null : <p className="hint">{look} · <kbd>WASD</kbd> walk · <kbd>E</kbd> interact · <kbd>G</kbd> goof · <kbd>Click</kbd> or <kbd>Space</kbd> shoot</p>;
   return touch
     ? <p className="hint">Left thumb walks, right thumb looks · pinch to zoom</p>
     : <p className="hint">{look} · <kbd>WASD</kbd> walk · <kbd>E</kbd> use things · <kbd>Space</kbd> goof off{free}</p>;
@@ -179,6 +190,11 @@ function RunButton() {
   );
 }
 
+function GoofButton() {
+  const rest = useApp((s) => s.giggle.rest);
+  return <button className={`next ${rest > 0 ? 'resting' : 'ready'}`} aria-label="Goof" {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>;
+}
+
 function Pad() {
   const sprint = useApp((s) => s.room!.settings.sprint);
   const role = useApp((s) => s.role.role);
@@ -186,19 +202,19 @@ function Pad() {
   const can = useApp((s) => !!s.prompt);
   const busy = useApp((s) => !!s.progress);
   const target = useApp((s) => s.target);
-  const rest = useApp((s) => s.giggle.rest);
   const custody = useApp((s) => s.custody.state);
   const vent = useApp((s) => !!s.vent && !s.vent.wait && !s.vent.towing);
+  const outOfGuesses = useApp((s) => ownDetective(s)?.guessesLeft === 0);
   if (custody === 1) return null;
   const run = sprint && phase !== 'reveal' && <RunButton />;
   if (role === 'undercover') {
-    return <div className="pad"><div className="side">{run}{phase === 'playing' && <button className={`next ${rest > 0 ? 'resting' : 'ready'}`} {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>}</div>{!custody && <button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>}</div>;
+    return <div className="pad"><div className="side">{run}{phase === 'playing' && <GoofButton />}</div>{!custody && <button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>}</div>;
   }
   if (role === 'detective' && phase === 'playing') {
     return (
       <div className="pad">
-        <div className="side">{run}{vent ? <button className="next vent" {...press(() => controls.vent())}>Vent</button> : <button className="next" {...press(() => controls.next())}>Next</button>}</div>
-        <button className={`act tag ${target === 'ready' ? '' : 'idle'}`} {...press(() => controls.act())}>Tag</button>
+        <div className="side">{run}{vent ? <button className="next vent" {...press(() => controls.vent())}>Vent</button> : !outOfGuesses && <button className="next" {...press(() => controls.next())}>Next</button>}</div>
+        <button className={`act tag ${target === 'ready' && !outOfGuesses ? '' : 'idle'}`} disabled={outOfGuesses} {...press(() => controls.act())}>Tag</button>
       </div>
     );
   }
@@ -209,23 +225,32 @@ function AssassinHud() {
   const touch = useApp((s) => s.touch);
   const time = useApp((s) => s.timeLeft);
   const score = useApp((s) => s.roundScore);
+  const shotWait = useApp((s) => s.shotWait);
   const respawn = useApp((s) => s.respawn);
   const sprint = useApp((s) => s.room!.settings.sprint);
-  const looking = useApp((s) => s.looking);
+  const canInteract = useApp((s) => !!s.prompt || !!s.progress);
+  const busy = useApp((s) => !!s.progress);
   const active = useApp((s) => s.role.role === 'assassin');
   useEffect(() => () => { controls.run = false; }, []);
   return (
-    <div className={`hud ${touch ? 'touch' : ''}`}>
+    <div className={`hud assassin-hud ${touch ? 'touch' : ''}`}>
       <div className={`timer ${time <= 15 ? 'late' : ''}`} role="timer">
         <small>Assassin</small>
         <b>{clock(time)}</b>
         <small>{score} pts</small>
       </div>
       {respawn > 0 ? <div className="assassin-respawn" role="status"><h2>Eliminated</h2><p>Respawning in {respawn}s</p></div> : active && <>
-        <div className="crosshair" aria-hidden />
-        {!touch && <div className="action"><p className="hint">{looking ? <><kbd>WASD</kbd> walk · <kbd>Mouse</kbd> aim · <kbd>Click</kbd> or <kbd>Space</kbd> shoot</> : <><kbd>Click</kbd> to look around</>}</p></div>}
+        <div className={`crosshair${shotWait ? ' cooling' : ''}`} aria-hidden />
+        <div className="left"><Errands /></div>
+        <div className="action"><Action /></div>
         {!touch && sprint && <Stamina />}
-        {touch && <div className="pad"><div className="side">{sprint && <RunButton />}</div><button className="act tag" {...press(() => controls.act())}>Shoot</button></div>}
+        {touch && <div className="pad assassin-pad">
+          <div className="side">{sprint && <RunButton />}<GoofButton /></div>
+          <div className="side">
+            {canInteract && <button className="next" {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>}
+            <button className={`act tag${shotWait ? ' idle' : ''}`} disabled={shotWait > 0} aria-label="Shoot" {...press(() => controls.shoot())}>{shotWait ? `${shotWait}s` : 'Shoot'}</button>
+          </div>
+        </div>}
       </>}
     </div>
   );
