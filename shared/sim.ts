@@ -16,6 +16,7 @@ export interface Body {
   /** Facing, radians in the (x, z) plane. */
   h: number;
   speed: number;
+  runSpeed: number;
   moving: boolean;
   stage: Stage;
   slot: number;
@@ -39,8 +40,8 @@ export interface Body {
   exit: number;
 }
 
-export function makeBody(x: number, z: number, h: number, speed = WALK_SPEED): Body {
-  return { x, z, h, speed, moving: false, stage: Stage.Free, slot: -1, t: 0, armed: true, daze: 0, goof: 0, sprint: 0, stamina: STAMINA, winded: false, running: false, exit: -1 };
+export function makeBody(x: number, z: number, h: number, speed = WALK_SPEED, runSpeed = RUN_SPEED): Body {
+  return { x, z, h, speed, runSpeed, moving: false, stage: Stage.Free, slot: -1, t: 0, armed: true, daze: 0, goof: 0, sprint: 0, stamina: STAMINA, winded: false, running: false, exit: -1 };
 }
 
 /** Direction input: 0 is "none", 1..HEADINGS are even steps from +x towards +z. */
@@ -152,7 +153,7 @@ export function stepBody(world: World, b: Body, dir: Dir, run = false): boolean 
   if (dir !== 0) {
     const { x, z } = b;
     const fast = spend || b.sprint > 0;
-    const step = (fast ? RUN_SPEED : b.speed) * DT;
+    const step = (fast ? b.runSpeed : b.speed) * DT;
     b.x += DIR_X[dir] * step;
     b.z += DIR_Z[dir] * step;
     b.h = DIR_ANGLE[dir];

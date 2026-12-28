@@ -122,7 +122,7 @@ for (const x of [13.8, 15.8, 17.8, 19.8]) p.slot('bleachers', x, 19.5, NORTH, x,
 // --- Vents ---
 p.vent('the classroom', -11, -6);
 p.vent('the science lab', -3.8, -17.5);
-p.vent('the library', 9.5, -9.5);
+p.vent('the library', 8.5, -15.5);
 p.vent('the cafeteria', -13.5, 12);
 p.vent('the gym', 13, 14);
 

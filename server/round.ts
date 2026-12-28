@@ -1,6 +1,6 @@
 import {
   CAMP_RANGE, COMPUTER_ERRAND_EVERY, COMPUTER_GOOF_EVERY, COUNTDOWN_SECONDS, DETECTIVE_SPEED, ERRAND_CALM, DOOR_RANGE, DT, GOOF_CLOSE, GOOF_COOLDOWN, GOOF_SECONDS, SPRINT_SECONDS, OBJECTIVES_PER_PLAYER, OUTFIT_COUNT, POINTS,
-  TAG_COOLDOWN, TAG_LENIENCY, TAG_RANGE, TOW_SECONDS, VENT_COOLDOWN, VENT_RANGE, VENT_SECONDS, type Settings,
+  TAG_COOLDOWN, TAG_LENIENCY, TAG_RANGE, TOW_SECONDS, UNDERCOVER_RUN_SPEED, VENT_COOLDOWN, VENT_RANGE, VENT_SECONDS, type Settings,
 } from '../shared/constants';
 import { Act } from '../shared/map';
 import { worldOf, type MapId } from '../shared/maps';
@@ -129,6 +129,7 @@ export class Round {
     this.world = worldOf(settings.map);
     const crowd = settings.npcCount + undercoverIds.length;
     this.town = new Town(this.world, crowd, settings.sprint);
+    for (const body of this.town.bodies) body.runSpeed = UNDERCOVER_RUN_SPEED;
 
     // Which characters are people is drawn afresh each round, so ids carry no information.
     const entities = shuffle([...Array(crowd).keys()]);

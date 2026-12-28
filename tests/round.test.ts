@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAMP_RANGE, DETECTIVE_SPEED, GOOF_COOLDOWN, GOOF_SECONDS, POINTS, RECHARGE_SECONDS, RUN_SPEED, SPRINT_SECONDS, STAMINA, TAG_COOLDOWN, TICK_RATE, TOW_SECONDS, VENT_COOLDOWN, VENT_SECONDS, WALK_SPEED } from '../shared/constants';
+import { CAMP_RANGE, DETECTIVE_SPEED, GOOF_COOLDOWN, GOOF_SECONDS, POINTS, RECHARGE_SECONDS, RUN_SPEED, SPRINT_SECONDS, STAMINA, TAG_COOLDOWN, TICK_RATE, TOW_SECONDS, UNDERCOVER_RUN_SPEED, VENT_COOLDOWN, VENT_SECONDS, WALK_SPEED } from '../shared/constants';
 import { Act } from '../shared/map';
 import { WORLDS } from '../shared/maps';
 import { Press, RUN } from '../shared/protocol';
@@ -502,14 +502,14 @@ describe('round', () => {
       const b = r.town.bodies[entityOf(r, 'a')];
       Object.assign(r.town.bodies[entityOf(r, 'b')], { x: 10, z: -15 });
       const perTick = (d: number, n: number) => (d / n) * TICK_RATE;
-      expect(perTick(dash(r, 'a', 30, RUN), 30)).toBeCloseTo(RUN_SPEED, 1);
+      expect(perTick(dash(r, 'a', 30, RUN), 30)).toBeCloseTo(UNDERCOVER_RUN_SPEED, 1);
       expect(b.stamina).toBeCloseTo(STAMINA - 1, 1);
       dash(r, 'a', 70, RUN, 100);
       expect(b.winded).toBe(true);
       expect(perTick(dash(r, 'a', 15, RUN, 200), 15)).toBeCloseTo(WALK_SPEED, 1);
       for (let i = 0; i < RECHARGE_SECONDS * TICK_RATE; i++) r.step();
       expect(b.stamina).toBeCloseTo(STAMINA);
-      expect(perTick(dash(r, 'a', 10, RUN, 300), 10)).toBeCloseTo(RUN_SPEED, 1);
+      expect(perTick(dash(r, 'a', 10, RUN, 300), 10)).toBeCloseTo(UNDERCOVER_RUN_SPEED, 1);
       Object.assign(b, { x: 10, z: -12 });
       expect(perTick(dash(r, 'det', 10, RUN, 300), 10)).toBeCloseTo(RUN_SPEED, 1);
       expect(perTick(dash(r, 'det', 10, Press.None, 400), 10)).toBeCloseTo(DETECTIVE_SPEED, 1);
@@ -615,7 +615,7 @@ describe('round', () => {
         const log: string[] = [];
         r.onCustody = (e) => log.push(e.how ?? 'jailed');
         accuse(r, entityOf(r, 'a'));
-        const put = (i: number, near: boolean) => Object.assign(r.town.bodies[r.detectives[i].entity], near ? { x: jail.door.x - 3, z: jail.door.z + 0.5 } : { x: -14, z: 0 });
+        const put = (i: number, near: boolean) => Object.assign(r.town.bodies[r.detectives[i].entity], near ? { x: jail.door.x - 13.5, z: jail.door.z + 1 } : { x: -14, z: 0 });
         Object.assign(r.town.bodies[r.detectives[0].entity], jail.door);
         r.step();
         expect(log).toEqual(['jailed']);
@@ -624,7 +624,7 @@ describe('round', () => {
       it('opens the jail after 30 seconds of hanging about, with a warning', () => {
         const { r, log, put, wait } = setup(30);
         put(0, true);
-        expect(CAMP_RANGE).toBeGreaterThan(3);
+        expect(CAMP_RANGE).toBe(15);
         wait(20);
         expect(log).toHaveLength(1);
         expect(r.self('det')![17]).toBeGreaterThan(8);

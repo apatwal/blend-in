@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { COMPUTER_FRIENDS, COMPUTER_HIDERS, detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
+import { CAMP_RANGE, COMPUTER_FRIENDS, COMPUTER_HIDERS, detectivesFor, TOW_SECONDS, type NumberSetting, type Settings, type SwitchSetting } from '../../shared/constants';
 import { MAP_IDS, WORLDS } from '../../shared/maps';
 import type { PracticeRole } from '../../shared/protocol';
 import { sound } from '../game/sound';
@@ -188,7 +188,7 @@ export function Lobby() {
         <div>
           <h2>If you’re the detective</h2>
           <p>You see it all from above, and somebody out there is walking a little too purposefully. Get close and tag them, but not through a wall. Tag an innocent NPC and you lose a guess.</p>
-          <p>Walk your catch to {jail.name} within {TOW_SECONDS} seconds or they slip away. Hold everybody at once to win.{settings.camping > 0 && ` Hang around the door for ${settings.camping} seconds and ${jail.keeper} lets them all out.`}</p>
+          <p>Walk your catch to {jail.name} within {TOW_SECONDS} seconds or they slip away. Hold everybody at once to win.{settings.camping > 0 && ` Stay within ${CAMP_RANGE} metres of the door for ${settings.camping} seconds and ${jail.keeper} lets everyone out.`}</p>
           <p>NPCs never goof off. When you hear a boing, follow the marker.</p>
           <p>Floor vents take you across the map in a second. Stand on one, {touch ? 'face another and press Vent' : <>point at another and press <kbd>E</kbd></>}. Not with a prisoner.</p>
           {touch

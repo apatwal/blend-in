@@ -125,11 +125,11 @@ Phones work upright or sideways. Sideways shows more of what is around you.
 
 - The detective has to walk you there. You trail along behind, and slip away if it takes longer than 25 seconds.
 - A friend who is still free can let everybody out by pressing `E` at the door. NPCs peek in at that door too, so standing there proves nothing.
-- If detectives hang around the door for more than 30 seconds in total while somebody is inside, everyone is let out. Staying away winds the clock back down.
+- If detectives spend 30 seconds within 15 metres of the door while somebody is inside, everyone is let out. Staying away winds the clock back down.
 
 **Goofing off.** Undercover players can jump about and pull a face for points, more if the detective is close. The detective hears it and gets a marker where it happened, which stays for 7 seconds. The joker then has a couple of seconds of sprinting to get away and look ordinary again. NPCs never do this. Anyone who holds it in for about 45 seconds gets the giggles and does it anyway, for no points. Finishing an errand knocks the giggles bar down by half.
 
-**Running.** Everybody has a sprint bar that lasts 3 seconds and refills in 12. NPCs break into a run now and then too, so running doesn't prove anything.
+**Running.** Everybody has a sprint bar that lasts 3 seconds and refills in 12. Undercover players and their lookalike NPCs sprint at about 6.4 m/s. Detectives sprint at 4.9 m/s. NPCs break into a run now and then too, so running doesn't prove anything.
 
 **Minimap.** Shows you and which way you are looking, the detectives, the vents and the jail. North is always up.
 

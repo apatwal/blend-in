@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { DT, RUN_SPEED, SNAPSHOT_EVERY, TICK_RATE, WALK_SPEED } from '../shared/constants';
+import { DT, SNAPSHOT_EVERY, TICK_RATE, UNDERCOVER_RUN_SPEED, WALK_SPEED } from '../shared/constants';
 import { Act } from '../shared/map';
 import type { SelfState } from '../shared/protocol';
 import { dirOf } from '../shared/sim';
@@ -62,7 +62,7 @@ function play(delay: number, jitter: number, run = false, seconds = 25) {
     }
   }
   const server = round.town.bodies[entity];
-  return { worstMe, worstOther, gap: Math.hypot(live.me!.x - server.x, live.me!.z - server.z), typical: (run ? RUN_SPEED : WALK_SPEED) / 60, tick: 1 / TICK_RATE };
+  return { worstMe, worstOther, gap: Math.hypot(live.me!.x - server.x, live.me!.z - server.z), typical: (run ? UNDERCOVER_RUN_SPEED : WALK_SPEED) / 60, tick: 1 / TICK_RATE };
 }
 
 it.each([[10, 2, false], [80, 15, false], [200, 40, false], [80, 15, true], [200, 40, true]])('moves smoothly at %i ms latency with %i ms jitter, sprinting: %s', (delay, jitter, run) => {
@@ -71,5 +71,5 @@ it.each([[10, 2, false], [80, 15, false], [200, 40, false], [80, 15, true], [200
   expect(r.worstMe).toBeLessThan(r.typical * 3.5);
   expect(r.worstOther).toBeLessThan(r.typical * 3.5);
   // Prediction leads the server by about the round trip and no more.
-  expect(r.gap).toBeLessThan((run ? RUN_SPEED : WALK_SPEED) * (delay + jitter * 2 + 100) / 1000);
+  expect(r.gap).toBeLessThan((run ? UNDERCOVER_RUN_SPEED : WALK_SPEED) * (delay + jitter * 2 + 100) / 1000);
 });

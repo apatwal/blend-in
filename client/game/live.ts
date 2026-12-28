@@ -1,4 +1,4 @@
-import { DETECTIVE_SPEED, DT, WALK_SPEED } from '../../shared/constants';
+import { DETECTIVE_SPEED, DT, RUN_SPEED, UNDERCOVER_RUN_SPEED, WALK_SPEED } from '../../shared/constants';
 import type { Act } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
 import { RUN, type SelfState } from '../../shared/protocol';
@@ -68,10 +68,10 @@ export class Live {
     else this.clock += (sample - this.clock) * 0.08;
     this.frames.push({ time, entities: new Map(snap.entities.map((e) => [e.id, e])) });
     if (this.frames.length > 30) this.frames.shift();
-    this.reconcile(self, detective ? DETECTIVE_SPEED : WALK_SPEED);
+    this.reconcile(self, detective);
   }
 
-  private reconcile(self: SelfState | null, speed: number) {
+  private reconcile(self: SelfState | null, detective: boolean) {
     this.custody = self?.[13] ?? 0;
     this.slip = self?.[14] ?? 0;
     this.camp = self?.[17] ?? -1;
@@ -85,7 +85,9 @@ export class Live {
     this.giggle = giggle;
     this.rest = rest;
     const before = this.me;
-    const me: Body = { ...makeBody(x, z, h, speed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint, stamina, winded: winded === 1, exit };
+    const speed = detective ? DETECTIVE_SPEED : WALK_SPEED;
+    const runSpeed = detective ? RUN_SPEED : UNDERCOVER_RUN_SPEED;
+    const me: Body = { ...makeBody(x, z, h, speed, runSpeed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint, stamina, winded: winded === 1, exit };
     this.pending = this.pending.filter((p) => p.seq > ack);
     let last = { x, z };
     for (const p of this.pending) {

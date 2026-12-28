@@ -27,8 +27,9 @@ export const VENT_COOLDOWN = 5;
 /** Goofing off: seconds of clowning, then of running away, then until it can be done again. */
 export const GOOF_SECONDS = 1.5;
 export const SPRINT_SECONDS = 2.4;
-/** Everybody's top speed, whether running away or running on stamina. */
+/** The standard sprint speed. Undercover players and their lookalike NPCs run faster. */
 export const RUN_SPEED = 4.9;
+export const UNDERCOVER_RUN_SPEED = RUN_SPEED * 1.3;
 /** Seconds of running in a full sprint bar, and seconds to fill an empty one. */
 export const STAMINA = 3;
 export const RECHARGE_SECONDS = 12;
@@ -60,7 +61,7 @@ export const TOW_SECONDS = 25;
 /** How near the jail door counts as delivered. */
 export const DOOR_RANGE = 1.9;
 /** How near the jail door counts as hanging about. */
-export const CAMP_RANGE = 8;
+export const CAMP_RANGE = 15;
 /** Share of the giggles that finishing an errand takes away. */
 export const ERRAND_CALM = 0.5;
 
