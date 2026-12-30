@@ -3,7 +3,7 @@ import { ASSASSIN_RANGE, characterHit, shotTarget, type ShotRay, type ShotTarget
 import type { Kind } from '../shared/map';
 import { worldOf } from '../shared/maps';
 import { Press, RUN, type Objective, type PublicPlayer, type PublicRound, type Result, type Reveal, type SelfState, type ShotFeedback } from '../shared/protocol';
-import { visibleAct } from '../shared/sim';
+import { visibleAct, type Body } from '../shared/sim';
 import { encodeSnapshot } from '../shared/snapshot';
 import { Brain, Town } from '../shared/town';
 import { assignErrands, finishErrand, tickGoof } from './disguise';
@@ -134,7 +134,10 @@ export class AssassinRound {
   }
 
   private targets(): ShotTarget[] {
-    return this.town.bodies.map((body) => shotTarget({ x: body.x, z: body.z, act: visibleAct(this.world, body) }));
+    return this.town.bodies.map((body) => this.pose(body));
+  }
+  private pose(body: Body): ShotTarget {
+    return shotTarget(this.world, { x: body.x, z: body.z, act: visibleAct(this.world, body) });
   }
 
   private complete(p: Fighter, kind: Kind) {
@@ -171,16 +174,15 @@ export class AssassinRound {
   private aim(by: Fighter, yaw: number, pitch: number): number | null {
     const me = this.town.bodies[by.entity];
     const flat = Math.cos(pitch);
-    const ray: ShotRay = { x: me.x, y: ASSASSIN_EYE_HEIGHT, z: me.z, dx: Math.cos(yaw) * flat, dy: -Math.sin(pitch), dz: Math.sin(yaw) * flat };
+    const eye = this.world.floorAt(me.x, me.z) + ASSASSIN_EYE_HEIGHT;
+    const ray: ShotRay = { x: me.x, y: eye, z: me.z, dx: Math.cos(yaw) * flat, dy: -Math.sin(pitch), dz: Math.sin(yaw) * flat };
     let nearest = this.world.clip(ray.x, ray.y, ray.z, ray.dx, ray.dy, ray.dz, ASSASSIN_RANGE);
     let hit: number | null = null;
     const poses = by.computer ? this.targets() : this.history[0] ?? this.targets();
     const fresh = new Set([...this.parts.values()].filter((p) => !p.left && this.tick - p.spawnedAt <= REWIND_TICKS).map((p) => p.entity));
     for (const [entity, pose] of poses.entries()) {
       if (entity === by.entity || this.town.gone.has(entity)) continue;
-      const body = this.town.bodies[entity];
-      const target = fresh.has(entity) ? shotTarget({ x: body.x, z: body.z, act: visibleAct(this.world, body) }) : pose;
-      const interval = characterHit(ray, target);
+      const interval = characterHit(ray, fresh.has(entity) ? this.pose(this.town.bodies[entity]) : pose);
       if (!interval || interval[0] >= nearest) continue;
       nearest = interval[0];
       hit = entity;
@@ -251,7 +253,7 @@ export class AssassinRound {
     }
     if (!target) return;
     p.clue = null;
-    this.shoot(p.playerId, Math.atan2(target.z - me.z, target.x - me.x), Math.atan2(ASSASSIN_EYE_HEIGHT - target.height * 0.7, Math.hypot(target.x - me.x, target.z - me.z)));
+    this.shoot(p.playerId, Math.atan2(target.z - me.z, target.x - me.x), Math.atan2(this.world.floorAt(me.x, me.z) + ASSASSIN_EYE_HEIGHT - target.floor - target.height * 0.7, Math.hypot(target.x - me.x, target.z - me.z)));
   }
 
   step() {

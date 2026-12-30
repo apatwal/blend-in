@@ -1,12 +1,12 @@
 # Blend In
 
-A multiplayer party game for the browser. One player is the detective, watching from above. Everyone else hides in a town square, a school or a museum full of identical NPCs, runs a few errands, and tries to look like nobody in particular.
+A multiplayer party game for the browser. One player is the detective, watching from above. Everyone else hides in a town square, a school, a museum or a two-storey gallery full of identical NPCs, runs a few errands, and tries to look like nobody in particular.
 
 **Play it at <https://blend-in-game.onrender.com>.** If nobody has been there for a while, it takes about a minute to wake up.
 
 Friends join with a link, on a computer or a phone, up to 11 in a room. There is nothing to install and no account to make. You can also play alone against the computer, on either side.
 
-Choose **Assassin** on the home screen for a third-person free-for-all on any of the same three maps. Blend in by doing errands with `E` or **Do it**, and earn points by goofing off with `G` or **Goof**. A goof gives nearby opponents a sound and a marker. Aim with the mouse or by dragging on the right, then click, press `Space`, or tap **Shoot**. Eliminations earn 100 points. Misses and NPC hits cost 25. Hitting an NPC also gives nearby rivals a clue to where you fired and delays your next shot by 3 seconds. Players respawn after 5 seconds with their errands and points intact, and the highest score when time runs out wins. Solo rounds add three computer rivals, and friends who join during a round spawn straight into the crowd.
+Choose **Assassin** on the home screen for a third-person free-for-all on any of the same four maps. Blend in by doing errands with `E` or **Do it**, and earn points by goofing off with `G` or **Goof**. A goof gives nearby opponents a sound and a marker. Aim with the mouse or by dragging on the right, then click, press `Space`, or tap **Shoot**. Eliminations earn 100 points. Misses and NPC hits cost 25. Hitting an NPC also gives nearby rivals a clue to where you fired and delays your next shot by 3 seconds. Players respawn after 5 seconds with their errands and points intact, and the highest score when time runs out wins. Solo rounds add three computer rivals, and friends who join during a round spawn straight into the crowd.
 
 | Undercover, in the crowd | The detective, from above |
 |---|---|
@@ -103,6 +103,7 @@ Rooms live in memory. Restarting the server ends every game in progress. Run a s
 | Walk | `WASD` or arrow keys | `WASD` or arrow keys |
 | Act | `E` to sit, order, feed ducks… | Click somebody to tag them, or `Space` for the marked one: whoever you point at, or else the nearest |
 | Also | `Space` to goof off | `Q` to switch between people nearby, `E` to use a vent |
+| Throw | `F` to pick somebody up. Then tap `F` to put them down, or hold it and let go to throw them where you’re looking | The same, towards the mouse |
 | Run | Hold `Shift` | Hold `Shift` |
 | Zoom | Mouse wheel, or `V` for first person | Mouse wheel |
 
@@ -111,11 +112,16 @@ Rooms live in memory. Restarting the server ends every game in progress. Run a s
 | Look around | Drag anywhere on the right | You see it from above |
 | Walk | Drag anywhere on the left | Drag anywhere on the left |
 | Act | **Do it** | Tap a character to mark them, then **Tag** |
-| Also | **Goof** | **Next** to switch between people nearby, **Vent** on a vent |
-| Run | Hold **Run** | Hold **Run** |
+| Also | **Goof**. The ring around it fills up with giggles | **Next** to switch between people nearby, **Vent** on a vent |
+| Throw | Tap somebody next to you, or **Lift**. Then hold **Throw** and let go. A tap puts them down | **Lift**, then the same |
+| Run | Hold **Run**, and slide to look around meanwhile | Hold **Run** |
 | Zoom | Pinch | Pinch |
 
 Phones work upright or sideways. Sideways shows more of what is around you.
+
+To get rid of the browser's bars on Android or an iPad, press the button with the four corners. On an iPhone, choose **Share → Add to Home Screen** and start the game from there. Invite links still open in the browser on an iPhone, so join with the room code instead.
+
+Android phones also buzz when something happens to you. Swiping back during a round doesn't throw you out; press **Leave** for that.
 
 - The detective starts blindfolded for 8 seconds while everyone gets into character.
 - To tag somebody the detective has to be close, with no wall in between. A wrong guess costs one attempt, and that NPC is marked as cleared.
@@ -131,6 +137,10 @@ Phones work upright or sideways. Sideways shows more of what is around you.
 - If detectives spend 30 seconds within 15 metres of the door while somebody is inside, everyone is let out. Staying away winds the clock back down.
 
 **Goofing off.** Undercover players can jump about and pull a face for points, more if the detective is close. The detective hears it and gets a marker where it happened, which stays for 7 seconds. The joker then has a couple of seconds of sprinting to get away and look ordinary again. NPCs never do this. Anyone who holds it in for about 45 seconds gets the giggles and does it anyway, for no points. Finishing an errand knocks the giggles bar down by half.
+
+**Throwing people.** Undercover players and detectives can pick up whoever is next to them, carry them for up to 10 seconds, and throw them. The longer you wind up, the further they go: up to about 7 metres, and further from a balcony. Whoever is thrown lies there for a moment, gets up and carries on. It works on NPCs and on other players, but not on detectives or prisoners. Your arms need 2.5 seconds between two people, and you can’t run with somebody overhead.
+
+NPCs never do this, so it tells everybody watching that you’re a person. Being thrown tells them nothing. It isn’t available in Assassin.
 
 **Running.** Everybody has a sprint bar that lasts 3 seconds and refills in 12. Undercover players and their lookalike NPCs sprint at about 6.4 m/s. Detectives sprint at 4.9 m/s. NPCs break into a run now and then too, so running doesn't prove anything.
 
@@ -151,6 +161,7 @@ The host picks the map in the lobby.
 | **Town Square** | Shops, a fountain and a park | The bandstand, which has bars |
 | **South Brunswick High** | An unofficial tribute, not connected with the school | Manny's Room |
 | **Museum of Odd Art** | Nine rooms joined by arches, with the detective dressed as a guard | A glass display case. You're an exhibit now |
+| **The Grand Gallery** | Two floors: a balcony around a sunken gallery, Renaissance Hall, a disco and washrooms upstairs, an entrance hall and security downstairs. Glass railings, low enough to throw people over | The holding cell in security |
 
 ### On your own
 
@@ -179,6 +190,7 @@ The host can change all of this in the lobby, and everything beyond the basics c
 | Errands calm giggles | On or off | Off |
 | Sprinting | On or off | |
 | Minimap | On or off | |
+| Throwing people | On or off | |
 | Jail camping limit | 15–60 s, or none | None |
 
 | Points | |
@@ -202,9 +214,9 @@ client/   net.ts     connection and state
           ui/        React screens
 ```
 
-The server decides everything: positions, collisions, objectives, tags, the clock and scores. During a round, clients send only "this direction", "run", "interact", "goof off", "tag this one" and "take this vent".
+The server decides everything: positions, collisions, objectives, tags, the clock and scores. During a round, clients send only "this direction", "run", "interact", "goof off", "pick up or put down", "throw this hard", "tag this one" and "take this vent".
 
-**What network traffic gives away.** Every client gets the same snapshot, in which a character is an id, an activity, a facing and a position. A blindfolded detective gets one without the crowd. Ids are shuffled every round, and only you and the others undercover are told which character is yours. The detective's browser never gets that list. Goofing off is a giveaway on purpose. A detective who modified their browser could keep following that character by its id until the round ends.
+**What network traffic gives away.** Every client gets the same snapshot, in which a character is an id, an activity, a facing and a position, plus a height while in mid-air. A blindfolded detective gets one without the crowd. Ids are shuffled every round, and only you and the others undercover are told which character is yours. The detective's browser never gets that list. Goofing off and lifting people are giveaways on purpose. A detective who modified their browser could keep following that character by its id until the round ends.
 
 **Why movement doesn't give you away.** NPCs steer the way players do. Each has an imaginary camera that it turns in sweeps, like somebody with a mouse, and holds one of the same eight key directions relative to it. Walking speed, sprint bar and the "interact" button, with its range and timing, are the same too. Where a player is looking is never sent to anybody.
 
@@ -212,7 +224,7 @@ The server decides everything: positions, collisions, objectives, tags, the cloc
 
 Your own character moves immediately and is corrected if the server disagrees. Everyone else is drawn 130 ms in the past so they glide between updates.
 
-**Adding a map** takes a layout in `shared/maps/` with a jail and at least five vents in it, an entry in `shared/maps/index.ts`, and a `Scenery` class in `client/game/` to draw it. Things too tall to see past are listed in `TALL` in `shared/map.ts`: cameras stop at them and detectives can't tag through them. The tests then check it by themselves: that everything is reachable, that no camera ends up inside a wall, that NPCs use all of it, that nobody gets stuck, that nobody gets out of the jail, and that every vent comes out in the open.
+**Adding a map** takes a layout in `shared/maps/` with a jail and at least five vents in it, an entry in `shared/maps/index.ts`, and a `Scenery` class in `client/game/` to draw it. A map can have more than one storey, as long as no floor lies above another: `raise` and `stairs` in `shared/maps/plan.ts` give parts of it a height, and everything else follows from that. Things too tall to see past are listed in `TALL` in `shared/map.ts`: cameras stop at them and detectives can't tag through them. The tests then check it by themselves: that everything is reachable, that no camera ends up inside a wall, that NPCs use all of it, that nobody gets stuck, that nobody gets out of the jail, and that every vent comes out in the open.
 
 ## Tests
 
@@ -222,7 +234,7 @@ npm run test:e2e    # plays the built game in Chrome, WebKit and on emulated pho
 npm run typecheck
 ```
 
-The browser test plays six rooms at the same time, which is a lot for a small computer. To play only some of them, name them: `npm run test:e2e -- solo museum`. The rooms are `mixed`, `tabs`, `phones`, `school`, `museum` and `solo`.
+The browser test plays seven rooms at the same time, which is a lot for a small computer. To play only some of them, name them: `npm run test:e2e -- solo museum`. The rooms are `mixed`, `tabs`, `phones`, `school`, `museum`, `gallery` and `solo`. After those comes `sizes`, which checks that everything fits on small phones, phones on their side and tablets.
 
 It needs Google Chrome and, once, `npx playwright install webkit`. Screenshots go to `test-results/`.
 

@@ -54,10 +54,12 @@ function AssassinResults({ reveal }: { reveal: Reveal }) {
           ))}
         </ol>
         <p className="note">{ASSASSIN_POINTS.elimination} points per elimination, {POINTS.objective} per errand, {POINTS.allObjectives} for finishing the list, and {POINTS.goof} per goof-off ({POINTS.goofClose} near a rival). A miss or NPC hit costs {Math.abs(ASSASSIN_POINTS.miss)}.</p>
-        {host ? <div className="row">
-          <button className="btn big" onClick={() => void actions.start()}>Next round</button>
-          <button className="btn plain" onClick={() => actions.toLobby()}>Back to lobby</button>
-        </div> : <p className="note">Waiting for the host to start the next round.</p>}
+        <div className="foot">
+          {host ? <div className="row">
+            <button className="btn big" onClick={() => void actions.start()}>Next round</button>
+            <button className="btn plain" onClick={() => actions.toLobby()}>Back to lobby</button>
+          </div> : <p className="note">Waiting for the host to start the next round.</p>}
+        </div>
       </div>
     </section>
   );
@@ -109,19 +111,21 @@ export function RevealPanel() {
           ))}
         </ol>}
         {fullCircle && <p className="note">Everyone has been a detective {ranked[0].detectiveCount === 1 ? 'once' : `${ranked[0].detectiveCount} times`}. A fine moment to crown {ranked[0].name}.</p>}
-        {isHost && alone && <Practice missing={room.minPlayers - here} />}
-        {isHost ? (
-          <div className="row">
-            {!alone && <button className="btn big" onClick={() => void actions.start()} disabled={short}>{short ? `Need ${room.minPlayers} players` : 'Next round'}</button>}
-            <button className="btn plain" onClick={() => actions.toLobby()}>Back to lobby</button>
-          </div>
-        ) : (
-          <p className="note">Waiting for {host?.name ?? 'the host'} to start the next round.</p>
-        )}
         <details>
           <summary>How points work</summary>
           <p>Undercover: {POINTS.objective} per errand, {POINTS.allObjectives} for the full list, {POINTS.survived} for not being caught, {POINTS.goof} for goofing off or {POINTS.goofClose} right by the detective, {POINTS.rescue} for each friend let out of jail. Detective: {POINTS.catch} per catch, {POINTS.cleanSweep} for catching everyone, {POINTS.spareGuess} for each guess to spare.</p>
         </details>
+        <div className="foot">
+          {isHost && alone && <Practice missing={room.minPlayers - here} />}
+          {isHost ? (
+            <div className="row">
+              {!alone && <button className="btn big" onClick={() => void actions.start()} disabled={short}>{short ? `Need ${room.minPlayers} players` : 'Next round'}</button>}
+              <button className="btn plain" onClick={() => actions.toLobby()}>Back to lobby</button>
+            </div>
+          ) : (
+            <p className="note">Waiting for {host?.name ?? 'the host'} to start the next round.</p>
+          )}
+        </div>
       </div>
     </section>
   );

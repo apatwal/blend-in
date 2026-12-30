@@ -4,7 +4,7 @@ import {
 } from '../shared/constants';
 import { Act, type Kind } from '../shared/map';
 import { worldOf, type MapId } from '../shared/maps';
-import { Press, RUN, type EndReason, type Escape, type Objective, type Prisoner, type PublicPlayer, type PublicRound, type Reveal, type RevealPlayer, type RoundOutcome, type SelfState } from '../shared/protocol';
+import { FULL_FORCE, Press, RUN, THROW, type EndReason, type Escape, type Objective, type Prisoner, type PublicPlayer, type PublicRound, type Reveal, type RevealPlayer, type RoundOutcome, type SelfState } from '../shared/protocol';
 import { crawl, makeBody, Stage, visibleAct } from '../shared/sim';
 import { encodeSnapshot, type EntityState } from '../shared/snapshot';
 import { Brain, Town } from '../shared/town';
@@ -17,6 +17,8 @@ interface Command {
   dir: number;
   press: number;
   run: boolean;
+  /** How hard to throw, 0..1. */
+  force: number;
 }
 
 /** One person's part in a round. */
@@ -200,7 +202,8 @@ export class Round {
     part.silent = 0;
     const press = keys & 3;
     const run = (keys & RUN) !== 0;
-    if (part.debt > 0 && !press && !part.queue.length) {
+    const force = Math.floor(keys / THROW) / FULL_FORCE;
+    if (part.debt > 0 && !press && !force && !part.queue.length) {
       // Its tick has already been simulated, but the direction still counts from here on.
       part.debt--;
       part.ack = seq;
@@ -208,11 +211,12 @@ export class Round {
       part.lastRun = run;
       return;
     }
-    part.queue.push({ seq, dir, press, run });
+    part.queue.push({ seq, dir, press, run, force });
     // One command is consumed per tick, so flooding cannot make anybody faster.
     while (part.queue.length > MAX_QUEUE) {
       const dropped = part.queue.shift()!;
       if (dropped.press) part.queue[0].press ||= dropped.press;
+      if (dropped.force) part.queue[0].force ||= dropped.force;
     }
   }
 
@@ -233,7 +237,7 @@ export class Round {
     if (this.cleared.includes(entity)) return { error: 'Already proven innocent.' };
     const me = this.town.bodies[by.entity];
     if (me.stage === Stage.Vent) return { error: 'Climb out first.' };
-    if (Math.hypot(me.x - body.x, me.z - body.z) > TAG_RANGE + TAG_LENIENCY) return { error: 'Too far away. Get closer.' };
+    if (this.world.gap(me, body) > TAG_RANGE + TAG_LENIENCY) return { error: 'Too far away. Get closer.' };
     // Lenient around corners too, for the same reason.
     if (!this.world.sees(me.x, me.z, body.x, body.z, TAG_LENIENCY / 2)) return { error: 'There’s a wall in the way.' };
 
@@ -275,7 +279,7 @@ export class Round {
     const from = vents.findIndex((v) => Math.hypot(v.x - b.x, v.z - b.z) < VENT_RANGE + TAG_LENIENCY);
     if (from < 0 || b.stage !== Stage.Free) return { error: 'There’s no vent here.' };
     if (!Number.isInteger(to) || !vents[to] || to === from) return { error: 'That vent goes nowhere.' };
-    if (this.prisoners.some((p) => p.custody === 'tow' && p.captor === part)) return { error: 'No room in there for two.' };
+    if (b.carrying >= 0 || this.prisoners.some((p) => p.custody === 'tow' && p.captor === part)) return { error: 'No room in there for two.' };
     if (part.rest > 0) return { error: 'Dust yourself off first.' };
     part.rest = VENT_SECONDS + VENT_COOLDOWN;
     crawl(b, to);
@@ -338,7 +342,10 @@ export class Round {
   /** Connection lost: the character carries on by itself so that nobody can tell. */
   autopilot(playerId: string) {
     const part = this.parts.get(playerId);
-    if (part) part.away = true;
+    if (part) {
+      part.away = true;
+      this.town.letDown(part.entity);
+    }
     if (!part || part.detective || part.caughtAt !== null || this.phase === 'reveal') return;
     this.town.brains[part.entity] = new Brain(0.5 + Math.random() * 2);
   }
@@ -368,6 +375,7 @@ export class Round {
       this.distributeGuesses(guessesFor(part), onDuty);
       part.guessLimit = part.wrongGuesses;
       // The others carry on. Whoever was being led away by this one is in luck.
+      this.town.free(part.entity);
       this.town.gone.add(part.entity);
       const loose = this.prisoners.filter((p) => p.captor === part && p.custody === 'tow');
       if (loose.length) this.letGo(loose, 'slipped');
@@ -413,7 +421,7 @@ export class Round {
         continue;
       }
       // Idle input that piled up behind a network hiccup would only add lag from here on.
-      while (part.queue.length > 2 && !part.queue[0].dir && !part.queue[0].press && !part.queue[1].dir) part.queue.shift();
+      while (part.queue.length > 2 && !part.queue[0].dir && !part.queue[0].press && !part.queue[0].force && !part.queue[1].dir) part.queue.shift();
       const cmd = part.queue.shift();
       if (cmd) {
         part.ack = cmd.seq;
@@ -429,11 +437,13 @@ export class Round {
       if (this.phase === 'playing' && !part.detective) this.tickle(part, cmd?.press === Press.Goof);
       const done = town.drive(part.entity, part.lastDir, !part.detective && cmd?.press === Press.Interact, part.lastRun);
       if (done) this.complete(part, done);
+      if (cmd && this.phase === 'playing') this.handle(part, cmd);
       if (!town.bodies[part.entity].moving) part.idleTicks++;
     }
     this.stepCustody();
     town.stepNpcs();
     town.separate();
+    town.stepLifted();
 
     if (this.phase === 'playing') {
       for (const p of this.remaining) p.closest = Math.min(p.closest, this.distanceToDetective(town.bodies[p.entity]));
@@ -449,6 +459,24 @@ export class Round {
     }
   }
 
+  /** Picks people up, puts them down and throws them. Works on anybody but detectives and prisoners. */
+  private handle(part: Part, { press, force }: Command) {
+    const { town } = this;
+    const b = town.bodies[part.entity];
+    if (!this.settings.throwing || part.custody) return;
+    if (b.carrying >= 0) {
+      if (force) town.toss(part.entity, Math.min(1, force));
+      else if (press === Press.Grab) town.letDown(part.entity);
+      return;
+    }
+    if (press !== Press.Grab || b.stage !== Stage.Free || b.arms > 0 || b.daze > 0 || b.goof > 0) return;
+    // Leading somebody to jail takes both hands.
+    if (this.prisoners.some((p) => p.custody === 'tow' && p.captor === part)) return;
+    const hands = new Set([...this.detectives, ...this.prisoners].map((p) => p.entity));
+    const who = town.liftable(part.entity, (id) => !hands.has(id));
+    if (who !== null) town.lift(part.entity, who);
+  }
+
   /** Runs the giggle timer and starts a goof when it is due or asked for. */
   private tickle(part: Part, asked: boolean) {
     const b = this.town.bodies[part.entity];
@@ -460,6 +488,11 @@ export class Round {
         b.h = Math.PI / 4;
         part.rest = 3;
       }
+      return;
+    }
+    if (b.stage >= Stage.Held) {
+      // Nobody feels like laughing up there.
+      part.rest = Math.max(0, part.rest - DT);
       return;
     }
     const goof = tickGoof(this.town, part, this.giggles, asked);
@@ -601,6 +634,7 @@ export class Round {
     this.result = { outcome, reason };
     this.phase = 'reveal';
     this.phaseTicks = 0;
+    this.town.allDown();
   }
 
   snapshot(): Uint8Array {
@@ -619,7 +653,7 @@ export class Round {
         else if (this.town.gone.has(id) || held.has(id)) act = Act.Startled;
         else if (act === Act.Walk || act === Act.Run || act === Act.Startled || act === Act.Goof || act === Act.Idle) act = id % 3 ? Act.Idle : Act.Cheer;
       }
-      entities.push({ id, act, h: b.h, x: b.x, z: b.z });
+      entities.push({ id, act, h: b.h, x: b.x, z: b.z, y: b.y });
     });
     return encodeSnapshot({ tick: this.tick, timeLeft: this.phaseTicks * DT, entities });
   }
@@ -639,7 +673,7 @@ export class Round {
     const camp = watched ? Math.max(0, this.settings.camping - this.loiter) : -1;
     return [part.ack, b.x, b.z, b.h, b.stage, b.slot, b.t, b.armed ? 1 : 0, b.daze, b.goof, b.sprint, this.giggles && !part.detective ? Math.max(0, part.giggle) : -1, part.rest,
       part.custody === 'jail' ? 2 : part.custody === 'tow' ? 1 : 0, Number.isFinite(slip) ? Math.max(0, slip) : 0,
-      b.stamina, b.winded ? 1 : 0, camp, b.exit];
+      b.stamina, b.winded ? 1 : 0, camp, b.exit, 0, 0, 0, b.carrying >= 0 ? b.carrying : b.arms > 0 ? -2 : -1];
   }
 
   /** What everybody may know about how somebody is doing. */

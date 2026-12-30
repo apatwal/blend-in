@@ -1,8 +1,8 @@
 /**
  * Plays the built game in real browsers with real key presses and clicks.
- * Six rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made of
+ * Seven rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made of
  * several tabs of the same browser, one of phones played by touch, one at school, one at the museum,
- * and one with the computer as everybody else.
+ * one at the gallery, and one with the computer as everybody else. Afterwards, one goes through all sorts of screens.
  *
  *   npm run build && npm run test:e2e
  *   npm run test:e2e -- phones          only the named rooms
@@ -14,7 +14,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit, type Browser, type CDPSession, type Page } from 'playwright';
 import { SETTING_LIMITS } from '../shared/constants';
-import { KIND_LIST, KINDS, type Kind } from '../shared/map';
+import { Act, KIND_LIST, KINDS, type Kind } from '../shared/map';
 import { worldOf, type MapId } from '../shared/maps';
 import { wrap } from '../shared/sim';
 import type { EntityState } from '../shared/snapshot';
@@ -32,7 +32,7 @@ const app = createApp({
 });
 const url = `http://localhost:${await app.listen(0)}`;
 
-type View = { me: number | null; map: MapId; zoom: number; yaw: number; pitch: number; captured: boolean; looking: boolean; above: boolean; target: number | null; rest: number; entities: (EntityState & { screen: [number, number] })[] };
+type View = { me: number | null; map: MapId; zoom: number; yaw: number; pitch: number; captured: boolean; looking: boolean; above: boolean; target: number | null; rest: number; hands: { can: boolean; full: boolean; force: number }; height: number; entities: (EntityState & { screen: [number, number] })[] };
 /** Eighth turns from straight ahead, clockwise. */
 const KEYS: string[][] = [['w'], ['w', 'd'], ['d'], ['d', 's'], ['s'], ['s', 'a'], ['a'], ['a', 'w']];
 const angle = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(to.z - from.z, to.x - from.x);
@@ -532,6 +532,35 @@ async function phoneRoom(chrome: Browser, safari: Browser) {
   const [p, q] = [at(start.me!)(start), at(start.me!)(await b.view())];
   assert.ok(Math.hypot(p.x - q.x, p.z - q.z) > 0.2, 'the stick keeps working with a second finger down');
 
+  // Looking around first and walking second is not a pinch, and the thumb that runs can look as well.
+  const middle = b.page.viewportSize()!;
+  await b.fingers!.press(6, middle.width * 0.7, middle.height * 0.3);
+  await b.page.waitForTimeout(350);
+  const still = await b.view();
+  await b.fingers!.press(1, 90, middle.height * 0.74);
+  for (const x of [105, 120, 134]) await b.fingers!.move(1, x, middle.height * 0.74);
+  await b.fingers!.move(6, middle.width * 0.7 + 30, middle.height * 0.3);
+  await b.page.waitForTimeout(500);
+  const strolled = await b.view();
+  await b.fingers!.lift(1);
+  await b.fingers!.lift(6);
+  assert.equal(strolled.zoom, still.zoom, 'the second thumb does not zoom');
+  assert.ok(Math.hypot(at(start.me!)(strolled).x - at(start.me!)(still).x, at(start.me!)(strolled).z - at(start.me!)(still).z) > 0.2, 'the second thumb walks');
+  assert.ok(Math.abs(wrap(strolled.yaw - still.yaw)) > 0.15, 'while the first looks');
+  const run = (await b.page.locator('.pad .run').boundingBox())!;
+  await b.fingers!.press(5, run.x + run.width / 2, run.y + run.height / 2);
+  await b.fingers!.move(5, run.x + run.width / 2 - 60, run.y + run.height / 2);
+  assert.ok(wrap((await b.view()).yaw - strolled.yaw) < -0.3, 'sliding off Run turns the camera');
+  await b.fingers!.lift(5);
+  assert.ok(!(await b.has('Drag on the left to walk')), 'nobody is told what they know already');
+  say('phones', `${b.name} looked with one thumb and walked with the other`);
+
+  // Swiping back in the middle of a round goes nowhere.
+  await b.page.goBack();
+  await b.sees('Still here!', 3000);
+  assert.equal((await b.view()).me, start.me);
+  say('phones', `${b.name} swiped back by accident and stayed`);
+
   await b.rested();
   const goof = (await b.page.getByRole('button', { name: 'Goof' }).boundingBox())!;
   await b.fingers!.tap(2, goof.x + goof.width / 2, goof.y + goof.height / 2);
@@ -807,6 +836,133 @@ async function museumRoom(chrome: Browser) {
   say('museum', `${det.name} caught both of them`);
 }
 
+/** The Grand Gallery: up the stairs, and other people down again without using them. */
+async function galleryRoom(chrome: Browser) {
+  const world = worldOf('gallery');
+  const tabs = await Promise.all([Tab.open(chrome, 'Ivy'), Tab.open(chrome, 'Ned'), Tab.phone(chrome, 'Sol', 390, 760)]);
+  const code = await tabs[0].create();
+  await tabs[0].page.getByRole('radio', { name: 'The Grand Gallery' }).click();
+  for (let i = 0; i < 12; i++) await tabs[0].click('Raise: Round length');
+  await tabs[0].sees('6:00');
+  await Promise.all(tabs.slice(1).map((t) => t.join(code)));
+  await tabs[1].sees('The Grand Gallery');
+  await tabs[0].page.waitForTimeout(1500);
+  await tabs[0].shot('gallery-lobby');
+  await Promise.all(tabs.map((t) => t.tidy('gallery lobby')));
+  await tabs[0].click('Start the round');
+  const { det, under } = await roles(tabs);
+  await det.sees('The case');
+  await det.crowded();
+  assert.equal((await det.view()).map, 'gallery');
+  const [a, b] = [...under].sort((p, q) => Number(!!p.fingers) - Number(!!q.fingers));
+  const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
+  const players = new Set(await Promise.all(tabs.map(async (t) => (await t.view()).me!)));
+
+  await a.walk(() => ({ x: 5.8, z: -12.2 }), 0.8);
+  assert.ok((await a.view()).height < 0.1, 'the gallery is downstairs');
+  await a.shot('gallery-stairs');
+  await a.walk(() => ({ x: -5.4, z: -14.6 }), 0.8);
+  assert.ok((await a.view()).height > 3.2, 'the stairs lead up');
+  say('gallery', `${a.name} climbed the stairs to the balcony`);
+
+  /** Gets hold of an NPC in some part of the building, however each device does that. */
+  const lift = async (t: Tab, where: (e: EntityState) => boolean): Promise<number> => {
+    for (const end = Date.now() + 60_000; Date.now() < end; ) {
+      const v = await t.view();
+      const me = at(v.me!)(v);
+      const near = v.entities.filter((e) => !players.has(e.id) && (e.act < Act.Vent || e.act === Act.Stand) && where(e)).sort((p, q) => world.gap(p, me) - world.gap(q, me))[0];
+      if (!near) {
+        await t.page.waitForTimeout(200);
+        continue;
+      }
+      await t.walk((w) => at(near.id)(w) ?? near, 1).catch(() => {});
+      if (!(await t.view()).hands.can) continue;
+      if (!t.fingers) await t.page.keyboard.press('f');
+      else {
+        const button = t.page.getByRole('button', { name: 'Lift' });
+        if (await button.count()) await button.tap({ timeout: 500 }).catch(() => {});
+        else await t.fingers.tap(3, ...at(near.id)(await t.view()).screen);
+      }
+      for (let i = 0; i < 6; i++) {
+        await t.page.waitForTimeout(80);
+        const w = await t.view();
+        if (w.hands.full) return w.entities.find((e) => e.act === Act.Held)!.id;
+      }
+    }
+    throw new Error(`${t.name} never got hold of anybody`);
+  };
+  /** Holds on for a moment, then lets go. Returns what others saw happen. */
+  const toss = async (t: Tab, id: number, witness: Tab, shot: string) => {
+    const box = t.fingers && (await t.page.locator('.pad .throw').boundingBox())!;
+    if (box) await t.fingers!.press(4, box.x + box.width / 2, box.y + box.height / 2);
+    else await t.page.keyboard.down('f');
+    await t.page.waitForTimeout(1250);
+    assert.ok((await t.view()).hands.force > 0.8, 'holding on winds up');
+    await t.tidy('winding up');
+    if (box) await t.fingers!.lift(4);
+    else await t.page.keyboard.up('f');
+    const seen = new Set<number>();
+    for (let i = 0; i < 40 && !seen.has(Act.Down); i++) {
+      await witness.page.waitForTimeout(40);
+      seen.add(at(id)(await witness.view()).act);
+      if (i === 5) await t.shot(shot);
+    }
+    assert.ok(seen.has(Act.Fly) && seen.has(Act.Down), `${id} flew and came down (${[...seen]})`);
+    return at(id)(await witness.view());
+  };
+
+  const balcony = (e: EntityState) => e.x > -7.6 && e.x < -3.8 && e.z > -13.5 && e.z < 1.5;
+  let fell: EntityState | null = null;
+  for (let i = 0; i < 4 && !fell; i++) {
+    const id = await lift(a, balcony);
+    if (i === 0) {
+      await a.sees('Put down');
+      await a.tidy('hands full');
+      // A tap is not a throw.
+      await a.page.keyboard.press('f');
+      await a.page.waitForTimeout(300);
+      assert.equal(at(id)(await a.view()).act === Act.Fly, false);
+      assert.equal((await a.view()).hands.full, false, 'a tap puts people down');
+      continue;
+    }
+    // Up to the railing, and over it.
+    await a.walk((v) => ({ x: -4.2, z: Math.max(-12.5, Math.min(1, at(v.me!)(v).z)) }), 0.5);
+    if (!(await a.view()).hands.full) continue;
+    await a.face(0);
+    const down = await toss(a, id, det, 'gallery-throw');
+    if (down.x > -3.4) fell = down;
+  }
+  assert.ok(fell && world.floorAt(fell.x, fell.z) < 3, 'over the railing is downstairs');
+  say('gallery', `${a.name} picked up an NPC and threw them off the balcony`);
+
+  for (const t of [b, det]) {
+    const id = await lift(t, () => true);
+    await t.page.waitForTimeout(250);
+    await t.shot(t === det ? 'gallery-guard' : 'gallery-lift');
+    await t.tidy('hands full');
+    await toss(t, id, a, t === det ? 'gallery-guard-throw' : 'gallery-throw-2');
+    say('gallery', `${t.name}${t.fingers ? ', on a phone,' : ''} threw somebody as ${t === det ? 'the detective' : 'undercover'}`);
+  }
+
+  await runErrand(a);
+  await a.shot('gallery-errand');
+  const prey = (await a.view()).me!;
+  const caught = () => a.has(/You’ve been caught|Locked in the holding cell/);
+  for (let i = 0; i < 20 && !(await caught()); i++) {
+    await det.walk(at(prey), 1.7);
+    await det.accuse(prey);
+    await det.page.waitForTimeout(350);
+  }
+  assert.ok(await caught(), `${det.name} caught ${a.name}`);
+  await det.walk(() => world.jail.door, 1.4);
+  await a.sees('Locked in the holding cell', 3000);
+  await a.page.waitForTimeout(600);
+  await Promise.all(tabs.map((t) => t.tidy('somebody in the holding cell')));
+  await a.shot('gallery-jailed');
+  await det.shot('gallery-cell');
+  say('gallery', `${a.name} was caught and locked up in security`);
+}
+
 const flags = ['--use-angle=default', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
 /** Nobody else around: walking about, hiding from the computer and looking for it. Then hiding from it together. */
 async function soloRoom(chrome: Browser) {
@@ -936,12 +1092,75 @@ async function soloRoom(chrome: Browser) {
   say('solo', `${me.name} and ${phone.name} went undercover together`);
 }
 
+/** All the screens of the game on small, squat, narrow and big touch screens, browser bars taken off. */
+async function sizesRoom(chrome: Browser) {
+  const longest = KIND_LIST.map((k) => KINDS[k].label).sort((a, b) => b.length - a.length).slice(0, 4);
+  const look = async ([name, width, height]: [string, number, number]) => {
+    const tab = await Tab.phone(chrome, name, width, height);
+    const where = (what: string) => tab.tidy(`${what} at ${width}×${height}`);
+    await tab.page.goto(url);
+    const create = tab.page.getByRole('button', { name: 'Create a room' });
+    await create.waitFor();
+    await where('home');
+    const box = (await create.boundingBox())!;
+    assert.ok(box.y + box.height <= height, `the first button is in sight at ${width}×${height}`);
+    const code = await tab.create();
+    await where('lobby');
+    /** Whatever starts a round is there without scrolling. */
+    const handy = async (what: string) => {
+      const b = (await tab.page.getByRole('button', { name: 'Undercover' }).boundingBox())!;
+      assert.ok(b.y >= 0 && b.y + b.height <= height, `${what}: a round can be started without scrolling at ${width}×${height}`);
+    };
+    await handy('lobby');
+    for (const fold of await tab.page.locator('.fold summary').all()) await fold.tap();
+    await tab.page.evaluate(() => { document.querySelector('.lobby')!.scrollTop = 0; });
+    await where('lobby unfolded');
+    await handy('lobby unfolded');
+    await tab.click('Undercover');
+    await tab.sees('You’re undercover');
+    // The errands are drawn by lot. These are the longest there are.
+    await tab.page.evaluate((labels) => document.querySelectorAll('.errands li').forEach((li, i) => { li.lastChild!.textContent = labels[i]; }), longest);
+    await where('briefing');
+    await tab.crowded();
+    await tab.sees(/^Round 1/);
+    await where('undercover');
+    // Nothing is written underneath the controls, or off the screen.
+    await tab.page.waitForTimeout(500);
+    const hidden = await tab.page.evaluate(() => {
+      const panels = [...document.querySelectorAll('.pad button, .minimap, .hud .card, .hud .timer')].map((e) => e.getBoundingClientRect());
+      return [...document.querySelectorAll('.label.errand')].filter((e) => {
+        const { x, y } = e.getBoundingClientRect();
+        return x < 0 || x > innerWidth || y < 0 || y > innerHeight || panels.some((p) => x > p.left && x < p.right && y > p.top && y < p.bottom);
+      }).map((e) => e.textContent);
+    });
+    assert.deepEqual(hidden, [], `signposts in the clear at ${width}×${height}`);
+    const round = () => (app.rooms.get(code) as unknown as { round: { phaseTicks: number } }).round;
+    round().phaseTicks = 2;
+    await tab.sees('Undercover wins');
+    await tab.page.waitForTimeout(1000);
+    await where('results');
+    await handy('results');
+    await tab.shot(`size-${width}x${height}-results`);
+    await tab.click('Detective');
+    await tab.sees('The case');
+    await where('detective');
+    await tab.shot(`size-${width}x${height}-detective`);
+    await tab.page.context().close();
+  };
+  // Safari on an iPhone SE and a 15 on their sides, the narrowest phone around, and iPads.
+  const sizes: [string, number, number][] = [['Ann', 375, 553], ['Bea', 734, 343], ['Cy', 320, 568], ['Dee', 640, 320], ['Eli', 820, 1106], ['Fay', 1180, 746]];
+  for (let i = 0; i < sizes.length; i += 2) await Promise.all(sizes.slice(i, i + 2).map(look));
+  say('sizes', `everything fits on ${sizes.map(([, w, h]) => `${w}×${h}`).join(', ')}`);
+}
+
 const [chrome, safari] = await Promise.all([chromium.launch({ channel: 'chrome', args: flags }), webkit.launch()]);
 let failed = false;
 try {
-  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari), school: () => schoolRoom(chrome), museum: () => museumRoom(chrome), solo: () => soloRoom(chrome) };
+  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari), school: () => schoolRoom(chrome), museum: () => museumRoom(chrome), gallery: () => galleryRoom(chrome), solo: () => soloRoom(chrome) };
+  const later = { sizes: () => sizesRoom(chrome) };
   const only = process.argv.slice(2);
-  const results = await Promise.allSettled(Object.entries(rooms).filter(([name]) => !only.length || only.includes(name)).map(([, run]) => run()));
+  const play = (some: Record<string, () => Promise<void>>) => Promise.allSettled(Object.entries(some).filter(([name]) => !only.length || only.includes(name)).map(([, run]) => run()));
+  const results = [...await play(rooms), ...await play(later)];
   for (const r of results) {
     if (r.status === 'rejected') {
       failed = true;

@@ -46,10 +46,10 @@ export class Rig {
   }
 
   /** Follows somebody through the world. */
-  follow(camera: THREE.PerspectiveCamera, world: World, x: number, z: number, dt: number, length = this.length) {
+  follow(camera: THREE.PerspectiveCamera, world: World, x: number, floor: number, z: number, dt: number, length = this.length) {
     const cos = Math.cos(this.pitch);
     const [dx, dy, dz] = [-Math.cos(this.yaw) * cos, Math.sin(this.pitch), -Math.sin(this.yaw) * cos];
-    const y = EYE + (PIVOT - EYE) * Math.min(1, length / NEAREST);
+    const y = floor + EYE + (PIVOT - EYE) * Math.min(1, length / NEAREST);
     if (length) {
       const [rx, rz] = [-Math.sin(this.yaw), Math.cos(this.yaw)];
       const lean = world.clip(x, y, z, rx, 0, rz, SHOULDER);

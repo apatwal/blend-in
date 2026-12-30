@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { crosshairAim } from '../shared/assassin-aim';
+import { crosshairAim, shotTarget } from '../shared/assassin-aim';
 import { ASSASSIN_NPC_HIT_COOLDOWN, ASSASSIN_POINTS, ASSASSIN_RESPAWN, ASSASSIN_SHOT_COOLDOWN, DEFAULT_SETTINGS, GOOF_SECONDS, OBJECTIVES_PER_PLAYER, POINTS, TICK_RATE } from '../shared/constants';
 import { Act, kindInfo } from '../shared/map';
 import { MAP_IDS, WORLDS, type MapId } from '../shared/maps';
@@ -131,10 +131,40 @@ it('converges an over-the-shoulder crosshair onto its target', () => {
   place(b, 1, 11.5);
   const pitch = 0.2;
   const view = { x: -6, y: 2.5, z: 11.5, dx: Math.cos(pitch), dy: -Math.sin(pitch), dz: 0 };
-  const aim = crosshairAim(WORLDS.square, view, round.town.bodies[a], [{ x: 1, z: 11.5, height: 1.75 }]);
+  const aim = crosshairAim(WORLDS.square, view, round.town.bodies[a], [{ x: 1, z: 11.5, floor: 0, height: 1.75 }]);
   expect(aim.yaw).toBeGreaterThan(0);
   expect(round.shoot('a', aim.yaw, aim.pitch).ok).toBe(true);
   expect(round.self('a')?.[20]).toBe(ASSASSIN_POINTS.elimination);
+});
+
+it('shoots down from the balcony and up at it, but not at whoever is merely underneath', () => {
+  const { gallery } = WORLDS;
+  const { round, a, b, place, steps } = setup('gallery', 0, 60);
+  const [up, down] = [{ x: -4.2, z: -11 }, { x: 1, z: -11 }];
+  expect(gallery.floorAt(up.x, up.z) - gallery.floorAt(down.x, down.z)).toBeGreaterThan(3);
+  for (const [from, to] of [[up, down], [down, up]]) {
+    place(a, from.x, from.z);
+    place(b, to.x, to.z);
+    steps(6);
+    // Straight ahead goes over their head, or into the front of the balcony.
+    const yaw = Math.atan2(to.z - from.z, to.x - from.x);
+    expect(round.shoot('a', yaw, 0).ok).toBe(true);
+    expect(round.self('b')?.[19]).toBe(0);
+    steps(ASSASSIN_SHOT_COOLDOWN * TICK_RATE);
+    place(a, from.x, from.z);
+    place(b, to.x, to.z);
+    // A crosshair on their chest, seen from behind and above the shooter.
+    const eye = gallery.floorAt(from.x, from.z) + 2;
+    const back = { x: from.x - Math.cos(yaw) * 1.5, y: eye, z: from.z };
+    const way = [to.x - back.x, gallery.floorAt(to.x, to.z) + 1.2 - back.y];
+    const length = Math.hypot(...way);
+    const target = shotTarget(gallery, { ...to, act: Act.Idle });
+    const aim = crosshairAim(gallery, { ...back, dx: way[0] / length, dy: way[1] / length, dz: 0 }, from, [target]);
+    expect(Math.sign(aim.pitch)).toBe(from === up ? 1 : -1);
+    expect(round.shoot('a', aim.yaw, aim.pitch).ok).toBe(true);
+    expect(round.self('b')?.[19]).toBe(ASSASSIN_RESPAWN);
+    steps(ASSASSIN_RESPAWN * TICK_RATE);
+  }
 });
 
 it('spawns a returning player again after their character was dropped', () => {

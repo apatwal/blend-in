@@ -1,8 +1,8 @@
 import { DETECTIVE_SPEED, DT, RUN_SPEED, UNDERCOVER_RUN_SPEED, VIEW_DELAY_MS, WALK_SPEED } from '../../shared/constants';
-import type { Act } from '../../shared/map';
+import { Act } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
-import { RUN, type Role, type SelfState } from '../../shared/protocol';
-import { makeBody, stepBody, visibleAct, type Body, type Dir } from '../../shared/sim';
+import { RUN, THROW, type Role, type SelfState } from '../../shared/protocol';
+import { makeBody, Stage, stepBody, visibleAct, type Body, type Dir } from '../../shared/sim';
 import { decodeSnapshot, type EntityState } from '../../shared/snapshot';
 import type { World } from '../../shared/world';
 
@@ -30,6 +30,10 @@ export class Live {
   /** Seconds until loitering detectives open the jail, or -1. */
   camp = -1;
   respawn = 0;
+  /** Whoever is held overhead, -1 for nobody, or -2 while the arms are too tired for it. */
+  hands = -1;
+  /** Somebody else has picked this character up, or thrown it. */
+  aloft = false;
   /** Whether this round has sprinting. */
   sprint = false;
   world: World = WORLDS.square;
@@ -54,6 +58,8 @@ export class Live {
     this.err = { x: 0, z: 0 };
     this.timeLeft = this.slip = this.custody = 0;
     this.respawn = 0;
+    this.hands = -1;
+    this.aloft = false;
   }
 
   onSnapshot(data: ArrayBuffer | Uint8Array, self: SelfState | null, now: number, role: Role) {
@@ -75,8 +81,10 @@ export class Live {
     this.slip = self?.[14] ?? 0;
     this.camp = self?.[17] ?? -1;
     this.respawn = self?.[19] ?? 0;
-    // Somebody being led away has no say in it, so there is nothing to predict.
-    if (!self || this.custody === 1 || this.respawn > 0) {
+    this.hands = self?.[22] ?? -1;
+    this.aloft = self?.[4] === Stage.Held || self?.[4] === Stage.Fly;
+    // Somebody being led away, or carried, has no say in it, so there is nothing to predict.
+    if (!self || this.custody === 1 || this.respawn > 0 || this.aloft) {
       this.me = null;
       this.pending = [];
       return;
@@ -87,7 +95,7 @@ export class Live {
     const before = this.me;
     const speed = role === 'detective' ? DETECTIVE_SPEED : WALK_SPEED;
     const runSpeed = role === 'undercover' ? UNDERCOVER_RUN_SPEED : RUN_SPEED;
-    const me: Body = { ...makeBody(x, z, h, speed, runSpeed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint, stamina, winded: winded === 1, exit };
+    const me: Body = { ...makeBody(x, z, h, speed, runSpeed), stage: stage as Body['stage'], slot, t, armed: armed === 1, daze, goof, sprint, stamina, winded: winded === 1, exit, carrying: Math.max(-1, this.hands) };
     this.pending = this.pending.filter((p) => p.seq > ack);
     let last = { x, z };
     for (const p of this.pending) {
@@ -112,15 +120,17 @@ export class Live {
     this.me = me;
   }
 
-  /** Runs local prediction in fixed steps, sending exactly one input per step. */
-  advance(dt: number, dir: Dir, runKey: boolean, takePress: () => number) {
+  /** Runs local prediction in fixed steps, sending exactly one input per step. A throw goes the way of `aim` instead. */
+  advance(dt: number, walk: Dir, runKey: boolean, takePress: () => number, aim: Dir = 0) {
     const run = runKey && this.sprint;
     this.carry = Math.min(this.carry + dt, DT * 6);
     while (this.carry >= DT) {
       this.carry -= DT;
       if (!this.me) continue;
       const seq = ++this.seq;
-      this.send(seq, dir, takePress() | (run ? RUN : 0));
+      const press = takePress();
+      const dir = press >= THROW ? aim || walk : walk;
+      this.send(seq, dir, press | (run ? RUN : 0));
       this.pending.push({ seq, dir, run });
       if (this.pending.length > 90) this.pending.shift();
       this.prev = { x: this.me.x, z: this.me.z };
@@ -148,7 +158,8 @@ export class Live {
       const n = b.entities.get(e.id);
       if (!n) continue;
       if (e.id === myEntity && (this.me || this.respawn > 0)) continue;
-      out.push({ id: e.id, act: (k > 0.5 ? n.act : e.act) as Act, h: n.h, x: e.x + (n.x - e.x) * k, z: e.z + (n.z - e.z) * k });
+      const y = e.y !== undefined && n.y !== undefined ? e.y + (n.y - e.y) * k : (k > 0.5 ? n : e).y;
+      out.push({ id: e.id, act: (k > 0.5 ? n.act : e.act) as Act, h: n.h, x: e.x + (n.x - e.x) * k, z: e.z + (n.z - e.z) * k, ...(y !== undefined && { y }) });
     }
     if (this.me && myEntity !== null) {
       const f = this.carry / DT;
@@ -159,6 +170,12 @@ export class Live {
         x: this.prev.x + (this.me.x - this.prev.x) * f + this.err.x,
         z: this.prev.z + (this.me.z - this.prev.z) * f + this.err.z,
       });
+      // Whoever is up there comes along right away, not when the news gets here.
+      const load = this.hands >= 0 && out.find((e) => e.id === this.hands);
+      if (load) {
+        const { x, z, h } = out[out.length - 1];
+        Object.assign(load, { act: Act.Held, x, z, h: h + Math.PI / 2, y: undefined });
+      }
     }
     return out;
   }

@@ -1,5 +1,5 @@
 import { BODY_RADIUS, INTERACT_RANGE } from './constants';
-import type { Block, Collider, Kind, Prop, Slot, Vent } from './map';
+import { heightAt, type Block, type Collider, type Floor, type Kind, type Prop, type Slot, type Vent } from './map';
 import type { Plan } from './maps/plan';
 import { Nav } from './nav';
 
@@ -22,6 +22,10 @@ export interface Jail {
   cell: Point[];
 }
 
+/** Height of a pair of eyes, for working out who can see whom. */
+const EYES = 1.4;
+/** People in the air bounce off walls from this near. */
+const GIRTH = 0.3;
 /** Cameras keep this far away from walls. */
 const CAMERA_RADIUS = 0.2;
 
@@ -53,6 +57,7 @@ export class World {
   readonly blocks: Block[];
   readonly slots: Slot[];
   readonly vents: Vent[];
+  readonly floors: Floor[];
   /** Every kind of activity to be found here. */
   readonly kinds: Kind[];
   /** The ones that can turn up on an errand list. */
@@ -77,9 +82,44 @@ export class World {
     this.colliders = plan.colliders;
     this.slots = plan.slots;
     this.vents = plan.vents;
+    this.floors = plan.floors;
     this.kinds = [...new Set(plan.slots.map((s) => s.kind))];
     this.errands = this.kinds.filter((k) => k !== jail.kind);
     this.nav = new Nav(this);
+  }
+
+  /** Height of the floor. */
+  floorAt(x: number, z: number): number {
+    return heightAt(this.floors, x, z);
+  }
+  /** How far apart two people are, for anything that takes being near. A storey up or down is out of reach. */
+  gap(a: Point, b: Point): number {
+    return Math.hypot(a.x - b.x, a.z - b.z, 2 * (this.floorAt(a.x, a.z) - this.floorAt(b.x, b.z)));
+  }
+
+  /** Whether somebody flying through this point would hit a wall. */
+  solid(x: number, y: number, z: number): boolean {
+    const lim = this.half - BODY_RADIUS;
+    if (Math.abs(x) > lim || Math.abs(z) > lim || y > this.ceiling) return true;
+    return this.blocks.some((b) => y > b.lo && y < b.hi && Math.abs(x - b.x) < b.w / 2 + GIRTH && Math.abs(z - b.z) < b.d / 2 + GIRTH);
+  }
+  /** The nearest place to where somebody came down that they can get up and walk away from, on the same floor and the same side of any wall. */
+  footing(x: number, z: number): Point {
+    const level = this.floorAt(x, z);
+    const good = (p: Point) => {
+      if (!this.isFree(p.x, p.z) || Math.abs(this.floorAt(p.x, p.z) - level) > 0.8 || !this.nav.isReachable(p.x, p.z)) return false;
+      const n = Math.ceil(Math.hypot(p.x - x, p.z - z) / 0.2);
+      for (let i = 1; i <= n; i++) if (this.blocks.some((b) => b.lo < level + 1 && b.hi > level + 1 && Math.abs(x + ((p.x - x) * i) / n - b.x) < b.w / 2 && Math.abs(z + ((p.z - z) * i) / n - b.z) < b.d / 2)) return false;
+      return true;
+    };
+    if (good({ x, z })) return { x, z };
+    for (let r = 0.15; r < 3; r += 0.15) {
+      for (let a = 0; a < 16; a++) {
+        const p = { x: x + Math.cos((a * Math.PI) / 8) * r, z: z + Math.sin((a * Math.PI) / 8) * r };
+        if (good(p)) return p;
+      }
+    }
+    return this.nav.nearest(x, z);
   }
 
   /** True when a circle at (x, z) touches nothing solid. */
@@ -167,13 +207,17 @@ export class World {
     return true;
   }
 
-  /** Whether two people could see each other. `lean` is how far they may lean over to look around a corner. */
-  sees(x0: number, z0: number, x1: number, z1: number, lean = 0): boolean {
+  /**
+   * Whether two people could see each other. `lean` is how far they may lean over to look around a corner,
+   * and `eye` the height that the first one looks from, if that is not where somebody's eyes would be.
+   */
+  sees(x0: number, z0: number, x1: number, z1: number, lean = 0, eye = this.floorAt(x0, z0) + EYES): boolean {
+    const dy = this.floorAt(x1, z1) + EYES - eye;
     const [dx, dz] = [x1 - x0, z1 - z0];
     const d = Math.hypot(dx, dz) || 1;
     return (lean ? [0, lean, -lean] : [0]).some((o) => {
       const [ox, oz] = [(-dz / d) * o, (dx / d) * o];
-      return !this.blocks.some((b) => !b.clear && b.lo < 1 && b.hi > 1.7 && enters(b, x0 + ox, 1.4, z0 + oz, dx, 0, dz) < 1);
+      return !this.blocks.some((b) => !b.clear && enters(b, x0 + ox, eye, z0 + oz, dx, dy, dz) < 1);
     });
   }
 

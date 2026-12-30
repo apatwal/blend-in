@@ -50,6 +50,14 @@ export class Kit {
     this.add(new THREE.CylinderGeometry(r1, r0, h, sides), color, { at: [x, y + h / 2, z], rot });
   ball = (r: number, color: THREE.ColorRepresentation, x = 0, y = 0, z = 0, scale: V3 | number = 1, detail = 1) =>
     this.add(new THREE.IcosahedronGeometry(r, detail), color, { at: [x, y, z], scale });
+  /** A rod from one point to another, for limbs and the like. */
+  rod(a: V3, b: V3, r0: number, r1: number, sides: number, color: THREE.ColorRepresentation): this {
+    const from = new THREE.Vector3(...a);
+    const way = new THREE.Vector3(...b).sub(from);
+    const turn = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), way.clone().normalize()));
+    const mid = from.addScaledVector(way, 0.5);
+    return this.add(new THREE.CylinderGeometry(r1, r0, way.length(), sides), color, { at: [mid.x, mid.y, mid.z], rot: [turn.x, turn.y, turn.z] });
+  }
   /** A flat disc lying on the ground. */
   disc = (r: number, sides: number, color: THREE.ColorRepresentation, x = 0, y = 0, z = 0) =>
     this.add(new THREE.CircleGeometry(r, sides), color, { at: [x, y, z], rot: [-Math.PI / 2, 0, 0] });

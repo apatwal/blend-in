@@ -8,7 +8,7 @@ import { decodeSnapshot } from '../shared/snapshot';
 import { Round } from '../server/round';
 
 const { slots: SLOTS } = WORLDS.square;
-const settings = { map: 'square' as const, duration: 600, npcCount: 40, guesses: 3, giggles: 0, detectives: 1, camping: 0, calm: false, sprint: false, minimap: false, computer: false };
+const settings = { map: 'square' as const, duration: 600, npcCount: 40, guesses: 3, giggles: 0, detectives: 1, camping: 0, calm: false, sprint: false, minimap: false, throwing: false, computer: false };
 const make = (ids = ['a', 'b', 'c'], extra = {}) => {
   const r = new Round(1, { ...settings, ...extra }, ['det'], ids, 1);
   while (r.phase === 'countdown') r.step();
@@ -306,6 +306,7 @@ describe('round', () => {
     { map: 'school', from: [-13, 0], via: [0, 0] },
     { map: 'square', from: [-6, 4.2], via: [6, 3.4] },
     { map: 'museum', from: [-1, 14], via: [0, 6] },
+    { map: 'gallery', from: [-5, -12], via: [5.6, -12] },
   ] as const)('jail: $map', ({ map, from, via }) => {
     const { jail, slots, nav } = WORLDS[map];
     const locked = (ids = ['a', 'b', 'c'], duration = 600) => {

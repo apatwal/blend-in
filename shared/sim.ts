@@ -1,8 +1,8 @@
-import { DT, HEADINGS, RECHARGE_SECONDS, RUN_SPEED, SECOND_WIND, SPRINT_SECONDS, STAMINA, VENT_SECONDS, WALK_SPEED } from './constants';
+import { CARRY_PACE, DOWN_SECONDS, DT, HEADINGS, RECHARGE_SECONDS, RUN_SPEED, SECOND_WIND, SPRINT_SECONDS, STAMINA, VENT_SECONDS, WALK_SPEED } from './constants';
 import { Act, kindInfo } from './map';
 import type { World } from './world';
 
-export const Stage = { Free: 0, Approach: 1, Acting: 2, Vent: 3 } as const;
+export const Stage = { Free: 0, Approach: 1, Acting: 2, Vent: 3, Held: 4, Fly: 5, Down: 6 } as const;
 export type Stage = (typeof Stage)[keyof typeof Stage];
 
 /**
@@ -38,10 +38,19 @@ export interface Body {
   running: boolean;
   /** The vent being crawled to. */
   exit: number;
+  /** Whoever is held overhead, or -1. */
+  carrying: number;
+  /** Seconds until these arms can lift somebody again. */
+  arms: number;
+  /** In flight: height of the feet above street level, and speed in each direction. */
+  y: number;
+  vx: number;
+  vy: number;
+  vz: number;
 }
 
 export function makeBody(x: number, z: number, h: number, speed = WALK_SPEED, runSpeed = RUN_SPEED): Body {
-  return { x, z, h, speed, runSpeed, moving: false, stage: Stage.Free, slot: -1, t: 0, armed: true, daze: 0, goof: 0, sprint: 0, stamina: STAMINA, winded: false, running: false, exit: -1 };
+  return { x, z, h, speed, runSpeed, moving: false, stage: Stage.Free, slot: -1, t: 0, armed: true, daze: 0, goof: 0, sprint: 0, stamina: STAMINA, winded: false, running: false, exit: -1, carrying: -1, arms: 0, y: 0, vx: 0, vy: 0, vz: 0 };
 }
 
 /** Direction input: 0 is "none", 1..HEADINGS are even steps from +x towards +z. */
@@ -82,13 +91,21 @@ export function crawl(b: Body, exit: number) {
 /** Advances one tick. Returns true on the tick an activity is completed. */
 export function stepBody(world: World, b: Body, dir: Dir, run = false): boolean {
   b.moving = b.running = false;
-  const spend = run && dir !== 0 && !b.winded && b.stage === Stage.Free && b.sprint <= 0 && b.daze <= 0 && b.goof <= 0;
+  const laden = b.carrying >= 0;
+  const spend = run && dir !== 0 && !laden && !b.winded && b.stage === Stage.Free && b.sprint <= 0 && b.daze <= 0 && b.goof <= 0;
   if (spend) {
     b.stamina = Math.max(0, b.stamina - DT);
     if (b.stamina === 0) b.winded = true;
   } else {
     b.stamina = Math.min(STAMINA, b.stamina + (DT * STAMINA) / RECHARGE_SECONDS);
     if (b.stamina >= STAMINA * SECOND_WIND) b.winded = false;
+  }
+  // Somebody else decides where these go.
+  if (b.stage === Stage.Held || b.stage === Stage.Fly) return false;
+  if (b.stage === Stage.Down) {
+    b.t += DT;
+    if (b.t >= DOWN_SECONDS) release(world, b);
+    return false;
   }
   if (b.stage === Stage.Vent) {
     const half = b.t < VENT_SECONDS / 2;
@@ -152,8 +169,8 @@ export function stepBody(world: World, b: Body, dir: Dir, run = false): boolean 
 
   if (dir !== 0) {
     const { x, z } = b;
-    const fast = spend || b.sprint > 0;
-    const step = (fast ? b.runSpeed : b.speed) * DT;
+    const fast = !laden && (spend || b.sprint > 0);
+    const step = (fast ? b.runSpeed : laden ? b.speed * CARRY_PACE : b.speed) * DT;
     b.x += DIR_X[dir] * step;
     b.z += DIR_Z[dir] * step;
     b.h = DIR_ANGLE[dir];
@@ -167,6 +184,10 @@ export function stepBody(world: World, b: Body, dir: Dir, run = false): boolean 
 
 export function visibleAct(world: World, b: Body): Act {
   if (b.stage === Stage.Vent) return Act.Vent;
+  if (b.stage === Stage.Held) return Act.Held;
+  if (b.stage === Stage.Fly) return Act.Fly;
+  if (b.stage === Stage.Down) return Act.Down;
+  if (b.carrying >= 0) return b.moving ? Act.Haul : Act.Carry;
   if (b.daze > 0) return Act.Startled;
   if (b.goof > 0) return Act.Goof;
   if (b.stage === Stage.Acting) return kindInfo(world.slots[b.slot].kind).act;

@@ -21,12 +21,14 @@ export interface ShotRay extends Point3D {
 export interface ShotTarget {
   x: number;
   z: number;
+  /** Height of the floor underfoot. */
+  floor: number;
   height: number;
 }
 
-export function shotTarget({ x, z, act }: { x: number; z: number; act: Act }): ShotTarget {
+export function shotTarget(world: World, { x, z, act }: { x: number; z: number; act: Act }): ShotTarget {
   const seated = act === Act.Sit || act === Act.Sip || act === Act.Play;
-  return { x, z, height: seated ? 1.2 : 1.75 };
+  return { x, z, floor: world.floorAt(x, z), height: seated ? 1.2 : 1.75 };
 }
 
 /** The section of a ray inside a character's upright hit volume. */
@@ -47,11 +49,12 @@ export function characterHit(ray: ShotRay, target: ShotTarget): [entry: number, 
     exit = center + half;
   } else if (distanceSquared >= CHARACTER_RADIUS ** 2) return null;
 
+  const [feet, head] = [target.floor + CHARACTER_BOTTOM, target.floor + target.height];
   if (Math.abs(ray.dy) < 1e-6) {
-    if (ray.y < CHARACTER_BOTTOM || ray.y > target.height) return null;
+    if (ray.y < feet || ray.y > head) return null;
   } else {
-    const bottom = (CHARACTER_BOTTOM - ray.y) / ray.dy;
-    const top = (target.height - ray.y) / ray.dy;
+    const bottom = (feet - ray.y) / ray.dy;
+    const top = (head - ray.y) / ray.dy;
     entry = Math.max(entry, Math.min(bottom, top));
     exit = Math.min(exit, Math.max(bottom, top));
   }
@@ -60,7 +63,7 @@ export function characterHit(ray: ShotRay, target: ShotTarget): [entry: number, 
 
 /** Converts the visible crosshair ray into a shot from the character's eye level. */
 export function crosshairAim(world: World, view: ShotRay, shooter: { x: number; z: number }, targets: Iterable<ShotTarget>) {
-  const eye: Point3D = { x: shooter.x, y: ASSASSIN_EYE_HEIGHT, z: shooter.z };
+  const eye: Point3D = { x: shooter.x, y: world.floorAt(shooter.x, shooter.z) + ASSASSIN_EYE_HEIGHT, z: shooter.z };
   const offset = Math.hypot(view.x - eye.x, view.y - eye.y, view.z - eye.z);
   let nearest = world.clip(view.x, view.y, view.z, view.dx, view.dy, view.dz, ASSASSIN_RANGE + offset);
   let aimAt = nearest;

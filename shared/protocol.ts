@@ -118,6 +118,8 @@ export type SelfState = [
   score?: number,
   /** Seconds until the Assassin player can shoot again. */
   shotWait?: number,
+  /** Whoever the receiver is holding overhead, -1 for nobody, or -2 while their arms are still tired. */
+  hands?: number,
 ];
 
 export interface ShotFeedback {
@@ -128,10 +130,13 @@ export interface ShotFeedback {
 }
 
 /** What was pressed along with a direction. */
-export const Press = { None: 0, Interact: 1, Goof: 2 } as const;
+export const Press = { None: 0, Interact: 1, Goof: 2, /** Picks somebody up, or puts them down again. */ Grab: 3 } as const;
 export type Press = (typeof Press)[keyof typeof Press];
 /** Added to a press while the run key is held. */
 export const RUN = 4;
+/** Added once for every bit of force behind a throw, up to this many times. The direction that comes along is where to. */
+export const THROW = 8;
+export const FULL_FORCE = 7;
 
 export type Escape = 'rescued' | 'slipped' | 'camped';
 

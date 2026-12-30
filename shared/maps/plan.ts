@@ -1,4 +1,4 @@
-import { TALL, type Block, type Collider, type Kind, type Prop, type PropType, type Slot, type Vent } from '../map';
+import { heightAt, TALL, type Block, type Collider, type Floor, type Kind, type Prop, type PropType, type Slot, type Vent } from '../map';
 
 export const EAST = 0;
 export const SOUTH = Math.PI / 2;
@@ -19,9 +19,29 @@ export class Plan {
   readonly colliders: Collider[] = [];
   readonly slots: Slot[] = [];
   readonly vents: Vent[] = [];
+  readonly floors: Floor[] = [];
 
   /** `ceiling` is how high the walls go. Doorways are either square or round at the top. */
-  constructor(readonly ceiling = Infinity, private readonly doorway: 'lintel' | 'arch' = 'lintel') {}
+  constructor(readonly ceiling = Infinity, public doorway: 'lintel' | 'arch' = 'lintel') {}
+
+  /** Raises a rectangle of floor. Comes before anything that stands on it. */
+  raise(x0: number, z0: number, x1: number, z1: number, height: number) {
+    const [x, z, w, d] = [(x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0];
+    this.floors.push({ x, z, w, d, from: height, to: height, along: 'x' });
+    this.block(x, z, w, d, 0, height);
+  }
+  /** A flight of stairs. `from` is the height at the western or northern end. */
+  stairs(x0: number, z0: number, x1: number, z1: number, along: 'x' | 'z', from: number, to: number) {
+    const [x, z, w, d] = [(x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0];
+    this.floors.push({ x, z, w, d, from, to, along });
+    const n = Math.ceil((along === 'x' ? w : d) / 0.5);
+    for (let i = 0; i < n; i++) {
+      const at = (i + 0.5) / n - 0.5;
+      const top = Math.max(from + ((to - from) * i) / n, from + ((to - from) * (i + 1)) / n);
+      if (along === 'x') this.block(x + at * w, z, w / n, d, 0, top);
+      else this.block(x, z + at * d, w, d / n, 0, top);
+    }
+  }
 
   /** Something to look at that nobody bumps into. */
   prop(type: PropType, x: number, z: number, w: number, d: number, turn = 0) {
@@ -31,7 +51,8 @@ export class Plan {
     this.prop(type, x, z, w, d, turn);
     this.colliders.push({ x, z, w, d });
     const hi = type === 'wall' ? this.ceiling : TALL[type];
-    if (hi) this.blocks.push({ x, z, w, d, lo: 0, hi, clear: type === 'bars' || type === 'glass' });
+    const base = type === 'wall' ? 0 : heightAt(this.floors, x, z);
+    if (hi) this.blocks.push({ x, z, w, d, lo: base, hi: base + hi, clear: type === 'bars' || type === 'glass' });
   }
   /** Something overhead or invisible that the view still stops at. */
   block(x: number, z: number, w: number, d: number, lo: number, hi: number) {
@@ -39,11 +60,11 @@ export class Plan {
   }
   /** An east-west wall at `z`, with doorways cut out of it. */
   wallX(z: number, from: number, to: number, thick: number, doors: [number, number][] = []) {
-    this.wall(from, to, doors, (at, length, type) => (type ? this.prop(type, at, z, length, thick) : this.box('wall', at, z, length, thick)), (at, length, lo) => this.block(at, z, length, thick, lo, this.ceiling));
+    this.wall(from, to, doors, (at, length, type) => (type ? this.prop(type, at, z, length, thick) : this.box('wall', at, z, length, thick)), (at, length, lo) => this.block(at, z, length, thick, heightAt(this.floors, at, z) + lo, this.ceiling));
   }
   /** A north-south wall at `x`. */
   wallZ(x: number, from: number, to: number, thick: number, doors: [number, number][] = []) {
-    this.wall(from, to, doors, (at, length, type) => (type ? this.prop(type, x, at, thick, length, 1) : this.box('wall', x, at, thick, length)), (at, length, lo) => this.block(x, at, thick, length, lo, this.ceiling));
+    this.wall(from, to, doors, (at, length, type) => (type ? this.prop(type, x, at, thick, length, 1) : this.box('wall', x, at, thick, length)), (at, length, lo) => this.block(x, at, thick, length, heightAt(this.floors, x, at) + lo, this.ceiling));
   }
   private wall(from: number, to: number, doors: [number, number][], put: (at: number, length: number, type?: PropType) => void, block: (at: number, length: number, lo: number) => void) {
     let at = from;
@@ -64,6 +85,9 @@ export class Plan {
   round(type: PropType, x: number, z: number, r: number) {
     this.prop(type, x, z, r * 2, r * 2);
     this.colliders.push({ x, z, r });
+    const [hi, base] = [TALL[type], heightAt(this.floors, x, z)];
+    // The square that fits inside.
+    if (hi) this.block(x, z, r * 1.4, r * 1.4, base, base + hi);
   }
   /** A grate in the floor. People walk right over it; only detectives know how to open one. */
   vent(name: string, x: number, z: number) {

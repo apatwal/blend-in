@@ -5,7 +5,7 @@ import {
   type GameMode, type SettingLimits, type Settings,
 } from '../shared/constants';
 import { WORLDS } from '../shared/maps';
-import { Press } from '../shared/protocol';
+import { FULL_FORCE, Press, THROW } from '../shared/protocol';
 import type {
   ClientToServer, GameEvent, Phase, PracticeRole, PrivateRole, PublicPlayer, Result, Reveal, RoomState, Seat, ServerToClient,
 } from '../shared/protocol';
@@ -319,7 +319,7 @@ export class Room {
 
   input(playerId: string, seq: unknown, dir: unknown, press: unknown) {
     if (!Number.isSafeInteger(seq) || !Number.isInteger(dir) || (dir as number) < 0 || (dir as number) > HEADINGS) return;
-    this.round?.input(playerId, seq as number, dir as number, Number.isInteger(press) && (press as number) >= 0 && (press as number) < 8 ? (press as number) : Press.None);
+    this.round?.input(playerId, seq as number, dir as number, Number.isInteger(press) && (press as number) >= 0 && (press as number) < THROW * (FULL_FORCE + 1) ? (press as number) : Press.None);
   }
 
   tag(playerId: string, entity: number): Result {

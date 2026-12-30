@@ -50,6 +50,8 @@ interface Impression extends Point {
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+/** Things that NPCs never do. */
+const telling = (act: Act) => act === Act.Goof || act === Act.Carry || act === Act.Haul;
 
 /**
  * A detective played by the computer. It goes by what a person in its shoes could see and hear,
@@ -87,7 +89,7 @@ export class Sleuth {
     const { me } = scene;
     const suspect = this.suspect === null ? undefined : this.impressions.get(this.suspect);
 
-    this.reach = suspect && gap(me, suspect) < TAG_RANGE - 0.4 && this.world.sees(me.x, me.z, suspect.x, suspect.z) ? this.reach + DT : 0;
+    this.reach = suspect && this.world.gap(me, suspect) < TAG_RANGE - 0.4 && this.world.sees(me.x, me.z, suspect.x, suspect.z) ? this.reach + DT : 0;
     if (this.reach > 0.3 && scene.ready) {
       const tag = this.suspect!;
       this.reach = 0;
@@ -117,13 +119,13 @@ export class Sleuth {
       let i = this.impressions.get(p.id);
       if (!i || this.time - i.seen > FORGET) this.impressions.set(p.id, (i = { x: p.x, z: p.z, seen: 0, still: 0, ran: 0, suspicion: 0 }));
       Object.assign(i, { x: p.x, z: p.z, seen: this.time, still: p.act === Act.Idle ? i.still + dt : 0, ran: p.act === Act.Run ? i.ran + dt : 0 });
-      if (p.act === Act.Goof) i.suspicion = 1;
+      if (telling(p.act)) i.suspicion = 1;
       else if (i.still > STANDS || i.ran > RUNS) i.suspicion = Math.max(i.suspicion, SURE);
       return { p, i };
     });
     // Everybody looks the same, so a suspect in a crowd is easily confused with the next person.
     for (const { p, i } of noted) {
-      if (i.suspicion < HUNCH || p.act === Act.Goof || gap(me, p) < 5) continue;
+      if (i.suspicion < HUNCH || telling(p.act) || gap(me, p) < 5) continue;
       const other = noted.find((o) => o.p !== p && gap(o.p, p) < CROWDED);
       if (other && Math.random() < 1 - Math.exp(-MIX_UP * dt)) [i.suspicion, other.i.suspicion] = [other.i.suspicion, i.suspicion];
     }

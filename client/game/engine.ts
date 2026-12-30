@@ -1,16 +1,17 @@
 import * as THREE from 'three';
 import { crosshairAim, shotTarget } from '../../shared/assassin-aim';
-import { ASSASSIN_EYE_HEIGHT, ASSASSIN_NPC_HIT_COOLDOWN, ASSASSIN_SHOT_COOLDOWN, DETECTIVE_SPEED, DT, STAMINA, TAG_RANGE, VENT_RANGE, VENT_SECONDS } from '../../shared/constants';
-import { Act, kindInfo, type Slot } from '../../shared/map';
+import { ASSASSIN_EYE_HEIGHT, ASSASSIN_NPC_HIT_COOLDOWN, ASSASSIN_SHOT_COOLDOWN, CARRY_HEIGHT, DETECTIVE_SPEED, DT, LIFT_RANGE, STAMINA, TAG_RANGE, VENT_RANGE, VENT_SECONDS } from '../../shared/constants';
+import { Act, isBusy, kindInfo, type Slot } from '../../shared/map';
 import { worldOf, type MapId } from '../../shared/maps';
-import { Press } from '../../shared/protocol';
+import { FULL_FORCE, Press, THROW } from '../../shared/protocol';
 import { DIR_ANGLE, dirOf, Stage, visibleAct, wrap, type Dir } from '../../shared/sim';
 import type { EntityState } from '../../shared/snapshot';
-import { Town } from '../../shared/town';
+import { Town, withinReach } from '../../shared/town';
 import { actions, live, onGameEvent, type VisualEvent } from '../net';
-import { getState, ownDetective, setState } from '../store';
+import { getState, learn, ownDetective, setState } from '../store';
 import { Rig } from './camera';
-import { Awake, controls, isTouch, Stick, watchInputKind } from './controls';
+import { Awake, buzz, controls, isTouch, Stick, watchInputKind } from './controls';
+import { GalleryScenery } from './gallery';
 import { Minimap, type Dot } from './minimap';
 import { Mouse } from './mouse';
 import { MuseumScenery } from './museum';
@@ -22,6 +23,10 @@ import { SquareScenery } from './square';
 
 /** Radians per pixel of a finger. The mouse has its own. */
 const FINGER_SPEED = 0.0075;
+/** Two fingers landing within this many milliseconds are a pinch. Any later, and each has a job of its own. */
+const TOGETHER = 220;
+/** Pixels a finger has to turn the camera before it counts as knowing how. */
+const TURNED = 60;
 const ASSASSIN_CAMERA_LENGTH = 3.6;
 const ASSASSIN_MAX_PITCH = 0.55;
 /** Vertical field of view, and the least the horizontal one may be: upright phones would otherwise see a sliver. */
@@ -29,6 +34,11 @@ const FOV = 60;
 const LEAST_WIDE = 50;
 const NEAR = 0.1;
 const RAD = Math.PI / 180;
+/** Milliseconds of holding the key that still count as a tap, and then those until a throw is as hard as it gets. */
+const TAP = 220;
+const WIND_UP = 900;
+/** People landing can be heard from this far away. */
+const THUD_NOISE = 16;
 /** Vents can be heard from this far away. */
 const VENT_NOISE = 18;
 /** Milliseconds that a detective's markers stay up. */
@@ -78,7 +88,11 @@ export class Engine {
   private following: number | null = null;
 
   private readonly keys = new Set<string>();
-  private pressed: Press = Press.None;
+  private pressed = 0;
+  /** When winding up for a throw began, or 0. */
+  private windUp = 0;
+  /** What everybody was up to a frame ago, as far as it makes a noise. */
+  private readonly loose = new Map<number, Act>();
   /** Where somebody was goofing off a moment ago. */
   private alerts: { x: number; z: number; at: number; duration: number; text: string }[] = [];
   private readonly minimap = new Minimap();
@@ -152,8 +166,14 @@ export class Engine {
 
     const { signal } = this.abort;
     addEventListener('keydown', this.onKey, { signal });
-    addEventListener('keyup', (e) => this.keys.delete(e.code), { signal });
-    addEventListener('blur', () => this.keys.clear(), { signal });
+    addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+      if (e.code === 'KeyF') this.grab(false);
+    }, { signal });
+    addEventListener('blur', () => {
+      this.keys.clear();
+      this.windUp = 0;
+    }, { signal });
     // Phones resize the page without a resize event when their toolbars slide away.
     const watcher = new ResizeObserver(this.resize);
     watcher.observe(host);
@@ -166,8 +186,10 @@ export class Engine {
     controls.act = this.act;
     controls.shoot = this.shoot;
     controls.goof = this.goof;
+    controls.grab = this.grab;
     controls.next = () => this.cycleTarget();
     controls.vent = this.vent;
+    controls.look = (right, down) => { if (!this.above) this.look(right * FINGER_SPEED, down * FINGER_SPEED); };
     this.mouse = new Mouse(host, signal);
     this.mouse.onLook = this.look;
     this.mouse.onPoint = () => { this.lockedId = null; };
@@ -181,6 +203,12 @@ export class Engine {
     host.addEventListener('pointerdown', (e) => { if (isTouch(e)) this.touchStart(e); }, { signal });
     host.addEventListener('pointerup', (e) => this.touchEnd(e, true), { signal });
     host.addEventListener('pointercancel', (e) => this.touchEnd(e, false), { signal });
+    // Walking starts near the edge of the screen, where iPhones would take it for "back".
+    host.addEventListener('touchstart', (e) => { if (this.inRound && e.cancelable) e.preventDefault(); }, { signal, passive: false });
+    document.addEventListener('visibilitychange', () => {
+      const hidden = document.visibilityState === 'hidden';
+      if (!hidden || getState().touch) sound.pause(hidden);
+    }, { signal });
     host.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
     host.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -196,7 +224,7 @@ export class Engine {
     if (this.map === id && this.scenery) return;
     this.map = id;
     this.world = live.world = worldOf(id);
-    if (!this.sceneries.has(id)) this.sceneries.set(id, new { square: SquareScenery, school: SchoolScenery, museum: MuseumScenery }[id](this.scene));
+    if (!this.sceneries.has(id)) this.sceneries.set(id, new { square: SquareScenery, school: SchoolScenery, museum: MuseumScenery, gallery: GalleryScenery }[id](this.scene));
     this.scenery = this.sceneries.get(id)!;
     for (const s of this.sceneries.values()) s.group.visible = s === this.scenery;
     this.scenery.enter();
@@ -251,12 +279,13 @@ export class Engine {
     if (e.code in MOVE_KEYS || e.code === 'Space' || e.code === 'Tab') e.preventDefault();
     if (e.repeat) return;
     this.keys.add(e.code);
-    if (e.code in MOVE_KEYS || ['Space', 'Tab', 'KeyE', 'KeyQ', 'KeyV'].includes(e.code) || (e.code === 'KeyG' && this.assassin)) this.mouse.grab();
+    if (e.code in MOVE_KEYS || ['Space', 'Tab', 'KeyE', 'KeyF', 'KeyQ', 'KeyV'].includes(e.code) || (e.code === 'KeyG' && this.assassin)) this.mouse.grab();
     if (e.code === 'KeyE' && this.ventTo !== null) this.vent();
     else if (e.code === 'KeyE' || (e.code === 'Space' && this.hunting)) this.act();
     else if (e.code === 'Space' && this.assassin) this.shoot();
     else if (e.code === 'Space' || (e.code === 'KeyG' && this.assassin)) this.goof();
     if ((e.code === 'KeyQ' || e.code === 'Tab') && this.hunting) this.cycleTarget();
+    if (e.code === 'KeyF') this.grab(true);
     if (e.code === 'KeyV' && !this.above && !this.assassin) this.rig.toggle();
   };
 
@@ -267,7 +296,7 @@ export class Engine {
     this.lastShot = now;
     const { x, y, z } = this.camera.position;
     const { x: dx, y: dy, z: dz } = this.camera.getWorldDirection(v);
-    const targets = this.entities.filter((e) => e.id !== role.entity).map(shotTarget);
+    const targets = this.entities.filter((e) => e.id !== role.entity).map((e) => shotTarget(this.world, e));
     const { yaw, pitch } = crosshairAim(this.world, { x, y, z, dx, dy, dz }, live.me, targets);
     void actions.shoot(yaw, pitch);
   };
@@ -280,6 +309,32 @@ export class Engine {
       if (getState().prompt) sound.interact();
     }
   };
+
+  /** Picks somebody up when pressed. With somebody overhead, a tap puts them down and holding on throws them. */
+  private grab = (down: boolean) => {
+    if (getState().room?.phase !== 'playing') return;
+    const full = live.hands >= 0;
+    if (down) {
+      if (full) this.windUp = performance.now();
+      else if (getState().hands.can) this.pressed = Press.Grab;
+      return;
+    }
+    if (!this.windUp) return;
+    const { force } = this;
+    this.windUp = 0;
+    if (full) this.pressed = force ? THROW * Math.max(1, Math.round(force * FULL_FORCE)) : Press.Grab;
+  };
+  /** How hard a throw would be right now, 0..1. */
+  private get force() {
+    return this.windUp ? Math.max(0, Math.min(1, (performance.now() - this.windUp - TAP) / WIND_UP)) : 0;
+  }
+  /** Where a throw goes: the way the camera looks or, seen from above, towards the mouse. */
+  private aim(): Dir {
+    if (!this.above) return dirOf(this.rig.yaw);
+    const me = this.myself;
+    const at = me && this.mouse.pointer && this.ground(this.mouse.pointer.x, this.mouse.pointer.y);
+    return me && at ? dirOf(Math.atan2(at.z - me.z, at.x - me.x)) : 0;
+  }
 
   /** The vent that the one underfoot would lead to, if any. */
   private ventTo: number | null = null;
@@ -297,31 +352,45 @@ export class Engine {
     if (!this.inRound) return;
     e.preventDefault();
     this.host.setPointerCapture(e.pointerId);
-    if (this.stick.pointer === null && !this.fingers.size && e.clientX < this.host.clientWidth * 0.55) {
+    const now = performance.now();
+    // The other thumb may be looking around already.
+    const [other, third] = this.fingers.values();
+    const free = !other || (!third && now - other.at > TOGETHER);
+    if (this.stick.pointer === null && free && e.clientX < this.host.clientWidth * 0.55) {
       this.stick.start(e.pointerId, e.clientX, e.clientY);
-      this.stickTap = { x: e.clientX, y: e.clientY, at: performance.now() };
+      this.stickTap = { x: e.clientX, y: e.clientY, at: now };
       return;
     }
-    if (this.stick.pointer !== null && !this.stick.engaged) {
+    if (this.stick.pointer !== null && !this.stick.engaged && (this.above || now - this.stickTap.at < TOGETHER)) {
       // A second finger before the first has gone anywhere: this is a pinch, not a walk.
       const { x, y, at } = this.stickTap;
       this.fingers.set(this.stick.pointer, { x, y, x0: x, y0: y, at });
       this.stick.end();
     }
-    this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: performance.now() });
+    this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: now });
     this.pinch = this.spread();
   }
   private stickTap = { x: 0, y: 0, at: 0 };
 
   private touchMove(e: PointerEvent) {
-    if (e.pointerId === this.stick.pointer) return this.stick.move(e.clientX, e.clientY);
+    if (e.pointerId === this.stick.pointer) {
+      this.stick.move(e.clientX, e.clientY);
+      if (this.stick.engaged) learn('walk');
+      return;
+    }
     const f = this.fingers.get(e.pointerId);
     if (!f) return;
-    if (this.fingers.size === 1 && !this.above) this.look((e.clientX - f.x) * FINGER_SPEED, (e.clientY - f.y) * FINGER_SPEED);
+    if (this.fingers.size === 1 && !this.above) {
+      controls.look(e.clientX - f.x, e.clientY - f.y);
+      if (Math.abs(e.clientX - f.x0) > TURNED) learn('look');
+    }
     f.x = e.clientX;
     f.y = e.clientY;
     const now = this.spread();
-    if (now && this.pinch) this.zoomBy(this.pinch / now);
+    if (now && this.pinch) {
+      this.zoomBy(this.pinch / now);
+      if (!this.assassin) learn('zoom');
+    }
     this.pinch = now;
   }
 
@@ -350,14 +419,20 @@ export class Engine {
     else this.rig.zoomBy(factor);
   }
 
-  /** Fingers are blunt, so a tap only marks somebody. Tagging them takes the button. */
+  /** Fingers are blunt, so a tap only marks somebody. Tagging them takes the button. Undercover, it picks up whoever is close enough. */
   private mark(x: number, y: number) {
-    if (!this.hunting) return;
+    if (!this.hunting && !getState().hands.can) return;
     const id = this.pick(x, y, 46);
     if (id === null) return;
+    if (!this.hunting) {
+      if (this.distance(id) < LIFT_RANGE + 0.3) this.grab(true);
+      return;
+    }
     this.lockedId = id;
     this.lockedAt = performance.now();
     sound.click();
+    buzz(8);
+    learn('mark');
   }
 
   private get running() {
@@ -401,9 +476,11 @@ export class Engine {
     this.counted++;
     if (ms > 25) this.slow++;
     if (this.counted < 120) return;
-    if (this.slow > 70 && this.sharpness > 1) {
-      this.sharpness = Math.max(1, Math.min(this.sharpness, devicePixelRatio) - 0.35);
-      this.resize();
+    if (this.slow > 70) {
+      if (Math.min(this.sharpness, devicePixelRatio) > 1) {
+        this.sharpness = Math.max(1, Math.min(this.sharpness, devicePixelRatio) - 0.35);
+        this.resize();
+      } else this.renderer.shadowMap.autoUpdate = false;
     }
     this.counted = this.slow = 0;
   }
@@ -418,7 +495,7 @@ export class Engine {
   private distance(id: number): number {
     const me = this.entities.find((e) => e.id === getState().role.entity);
     const t = this.entities.find((e) => e.id === id);
-    return me && t ? Math.hypot(me.x - t.x, me.z - t.z) : Infinity;
+    return me && t ? this.world.gap(me, t) : Infinity;
   }
   private get myself(): EntityState | undefined {
     const { entity } = getState().role;
@@ -471,7 +548,7 @@ export class Engine {
         // Nobody in particular: whoever is nearest, and preferably in front.
         let best = TAG_RANGE;
         for (const e of this.suspects()) {
-          const d = Math.hypot(e.x - me.x, e.z - me.z);
+          const d = this.world.gap(e, me);
           const ahead = ((e.x - me.x) * Math.cos(me.h) + (e.z - me.z) * Math.sin(me.h)) / (d || 1);
           const score = d * (1.5 - ahead * 0.5);
           if (d < TAG_RANGE && score < best) {
@@ -487,9 +564,10 @@ export class Engine {
     const me = this.myself;
     const state = !e || !me ? 'none' : this.distance(e.id) > TAG_RANGE ? 'far' : this.world.sees(me.x, me.z, e.x, e.z) ? 'ready' : 'walled';
     if (e) {
-      this.ring.position.set(e.x, 0.12, e.z);
+      const floor = this.world.floorAt(e.x, e.z);
+      this.ring.position.set(e.x, floor + 0.12, e.z);
       this.ring.scale.setScalar(1 + Math.sin(now * 0.008) * 0.05);
-      this.arrow.position.set(e.x, 2.12 + Math.sin(now * 0.006) * 0.05, e.z);
+      this.arrow.position.set(e.x, floor + 2.12 + Math.sin(now * 0.006) * 0.05, e.z);
       this.arrow.rotation.y = now * 0.002;
       for (const m of [this.ring, this.arrow]) m.material.color.set(state === 'ready' ? '#ff5a3c' : '#8d97a0');
     }
@@ -529,11 +607,12 @@ export class Engine {
   };
 
   private burst(x: number, z: number, n: number, colors: string[]) {
+    const y = this.world.floorAt(x, z) + 0.9;
     for (let i = 0; i < n; i++) {
       const slot = this.sparkData.length < 260 ? this.sparkData.length : Math.floor(Math.random() * 260);
       const a = Math.random() * Math.PI * 2;
       const v = 1 + Math.random() * 3;
-      this.sparkData[slot] = { x, y: 0.9, z, vx: Math.cos(a) * v, vy: 3 + Math.random() * 5, vz: Math.sin(a) * v, life: 1.2 + Math.random() * 0.8, spin: Math.random() * 9 };
+      this.sparkData[slot] = { x, y, z, vx: Math.cos(a) * v, vy: 3 + Math.random() * 5, vz: Math.sin(a) * v, life: 1.2 + Math.random() * 0.8, spin: Math.random() * 9 };
       this.sparks.setColorAt(slot, tint.set(colors[i % colors.length]));
     }
     if (this.sparks.instanceColor) this.sparks.instanceColor.needsUpdate = true;
@@ -543,9 +622,10 @@ export class Engine {
       s.life -= dt;
       s.vy -= 11 * dt;
       s.x += s.vx * dt;
-      s.y = Math.max(0.05, s.y + s.vy * dt);
       s.z += s.vz * dt;
-      if (s.y <= 0.05) s.vx = s.vz = 0;
+      const floor = this.world.floorAt(s.x, s.z) + 0.05;
+      s.y = Math.max(floor, s.y + s.vy * dt);
+      if (s.y <= floor) s.vx = s.vz = 0;
       dummy.position.set(s.x, s.y, s.z);
       dummy.rotation.set(s.spin + s.life * 7, s.spin * 2, s.life * 5);
       dummy.scale.setScalar(s.life > 0 ? Math.min(1, s.life * 3) : 0);
@@ -559,30 +639,46 @@ export class Engine {
 
   // ---- Labels ----
 
-  /** World position to page pixels, and how far in front of the camera it is. */
+  /** A spot in the world, `y` metres above the floor there, to page pixels, and how far in front of the camera it is. */
   project(x: number, y: number, z: number): [number, number, number] {
-    const depth = -v.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse).z;
+    const depth = -v.set(x, this.world.floorAt(x, z) + y, z).applyMatrix4(this.camera.matrixWorldInverse).z;
     // Whatever is behind goes off the side it is nearest to: that is the way to turn.
     if (depth < 0.1) return [v.x < 0 ? -1e5 : 1e5, this.host.clientHeight * 0.45, depth];
     v.applyMatrix4(this.camera.projectionMatrix);
     return [(v.x * 0.5 + 0.5) * this.host.clientWidth, (-v.y * 0.5 + 0.5) * this.host.clientHeight, depth];
   }
-  /** The spot on the ground under a page pixel. */
+  /** The spot under a page pixel, on the storey that the viewer is on. */
   private ground(x: number, y: number): { x: number; z: number } {
     const from = this.camera.position;
     v.set((x / this.host.clientWidth) * 2 - 1, 1 - (y / this.host.clientHeight) * 2, 0.5).unproject(this.camera).sub(from);
-    const k = -from.y / v.y;
+    const k = (this.free.y - from.y) / v.y;
     return { x: from.x + v.x * k, z: from.z + v.z * k };
   }
   /** Whether a label over somebody's head should show: close by, and not through a wall. */
   private legible(e: EntityState): boolean {
     if (getState().role.role !== 'undercover') return true;
-    const { x, z } = this.camera.position;
-    return Math.hypot(e.x - x, e.z - z) < LABEL_RANGE && this.world.sees(x, z, e.x, e.z);
+    const { x, y, z } = this.camera.position;
+    return Math.hypot(e.x - x, e.z - z) < LABEL_RANGE && this.world.sees(x, z, e.x, e.z, 0, y);
   }
   private label(key: string, text: string, kind: string, x: number, y: number, z: number, clamp = false) {
     let [px, py, depth] = this.project(x, y, z);
     if (depth <= 0 && !clamp) return;
+    let edge = false;
+    let point = 0;
+    if (clamp) {
+      const mx = kind === 'alert' || kind === 'deliver' ? Math.min(140, this.host.clientWidth * 0.36) : Math.min(80, this.host.clientWidth * 0.16);
+      const x0 = Math.max(mx, Math.min(this.host.clientWidth - mx, px));
+      const y0 = Math.max(60, Math.min(this.host.clientHeight - 60, py));
+      const spot = this.clear(x0, y0, mx);
+      // On a tiny screen there may be no room left. Errands are on the minimap as well.
+      if (!spot && kind === 'errand') return;
+      const [cx, cy] = spot ?? [x0, y0];
+      edge = Math.abs(cx - px) > 1 || Math.abs(cy - py) > 1;
+      if (edge) point = Math.atan2(py - cy, px - cx);
+      px = cx;
+      py = cy;
+    }
+    if (clamp || kind === 'you') this.placed.push({ x: px, y: py });
     let el = this.labels.get(key);
     if (!el) {
       el = document.createElement('div');
@@ -590,34 +686,35 @@ export class Engine {
       this.labels.set(key, el);
     }
     this.labelsUsed.add(key);
-    let edge = false;
-    if (clamp) {
-      const mx = kind === 'alert' || kind === 'deliver' ? Math.min(140, this.host.clientWidth * 0.36) : Math.min(80, this.host.clientWidth * 0.16);
-      let cx = Math.max(mx, Math.min(this.host.clientWidth - mx, px));
-      let cy = Math.max(60, Math.min(this.host.clientHeight - 60, py));
-      // Keep clear of the panels, leaving by the nearest side that faces the middle of the screen.
-      for (const p of this.panels) {
-        if (cx < p.left - mx || cx > p.right + mx || cy < p.top - 30 || cy > p.bottom + 30) continue;
-        const down = p.top < this.host.clientHeight / 2;
-        const toY = down ? p.bottom + 30 : p.top - 30;
-        const centred = Math.abs((p.left + p.right) / 2 - this.host.clientWidth / 2) < 40;
-        const toX = p.left < this.host.clientWidth / 2 ? p.right + mx : p.left - mx;
-        if (centred || Math.abs(toY - cy) < Math.abs(toX - cx)) cy = toY;
-        else cx = toX;
-      }
-      // Two errands in the same direction would print on top of each other.
-      const step = cy < this.host.clientHeight / 2 ? 27 : -27;
-      for (let i = 0; i < 4 && this.placed.some((p) => Math.abs(p.x - cx) < 105 && Math.abs(p.y - cy) < 26); i++) cy += step;
-      this.placed.push({ x: cx, y: cy });
-      edge = Math.abs(cx - px) > 1 || Math.abs(cy - py) > 1;
-      if (edge) el.style.setProperty('--point', `${Math.atan2(py - cy, px - cx)}rad`);
-      px = cx;
-      py = cy;
-    }
+    if (edge) el.style.setProperty('--point', `${point}rad`);
     const cls = `label ${kind}${edge ? ' edge' : ''}`;
     if (el.className !== cls) el.className = cls;
     if (el.textContent !== text) el.textContent = text;
     el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+  }
+  /** The nearest spot on the screen for a label where it covers no panel and no other label, if there is any. */
+  private clear(x: number, y: number, mx: number): [number, number] | null {
+    const [w, h] = [this.host.clientWidth, this.host.clientHeight];
+    const taken = [
+      ...this.panels.map((p) => ({ l: p.left - mx, r: p.right + mx, t: p.top - 30, b: p.bottom + 30 })),
+      ...this.placed.map((p) => ({ l: p.x - 105, r: p.x + 105, t: p.y - 26, b: p.y + 26 })),
+    ];
+    const free = (cx: number, cy: number) => !taken.some((o) => cx > o.l && cx < o.r && cy > o.t && cy < o.b);
+    if (free(x, y)) return [x, y];
+    // The nearest one always lies level with the side of something.
+    const xs = [x, ...taken.flatMap((o) => [o.l, o.r])].filter((cx) => cx >= mx && cx <= w - mx);
+    const ys = [y, ...taken.flatMap((o) => [o.t, o.b])].filter((cy) => cy >= 60 && cy <= h - 60);
+    let best: [number, number] | null = null;
+    let nearest = Infinity;
+    for (const cx of xs) {
+      for (const cy of ys) {
+        const d = Math.hypot(cx - x, cy - y);
+        if (d >= nearest || !free(cx, cy)) continue;
+        nearest = d;
+        best = [cx, cy];
+      }
+    }
+    return best;
   }
   private readonly placed: { x: number; y: number }[] = [];
   private panels: DOMRect[] = [];
@@ -625,7 +722,7 @@ export class Engine {
   private measurePanels(now: number) {
     if (now - this.panelsAt < 400) return;
     this.panelsAt = now;
-    this.panels = [...document.querySelectorAll('.hud .timer, .hud .card, .roster, .briefing, .action > *, .pad, .minimap, .stamina')].map((e) => e.getBoundingClientRect());
+    this.panels = [...document.querySelectorAll('.hud .timer, .hud .card, .roster, .briefing, .action > *, .pad, .steer.on .stick, .minimap, .stamina')].map((e) => e.getBoundingClientRect());
   }
   private sweepLabels() {
     for (const [key, el] of this.labels) {
@@ -661,7 +758,9 @@ export class Engine {
       this.pressed = Press.None;
       this.following = null;
       this.lastShot = -Infinity;
-      if (this.assassin) this.free.set(this.world.start.x, 0, this.world.start.z);
+      this.windUp = 0;
+      this.loose.clear();
+      if (this.assassin) this.free.set(this.world.start.x, this.world.floorAt(this.world.start.x, this.world.start.z), this.world.start.z);
     }
 
     if (!this.inRound && this.stick.pointer !== null) this.stick.end();
@@ -679,14 +778,15 @@ export class Engine {
     if (isLive) {
       this.crowd.setOutfit(room.round!.outfit, this.map);
       if (this.inRound) {
-        if (this.assassin && !live.me) this.pressed = Press.None;
+        // Whatever was pressed while down and out, or in mid-air, is not for later.
+        if ((this.assassin && !live.me) || live.aloft) this.pressed = Press.None;
         const dir = this.direction();
         live.sprint = room.settings.sprint;
         live.advance(dt, dir, this.running, () => {
           const p = this.pressed;
           this.pressed = Press.None;
           return p;
-        });
+        }, this.pressed >= THROW ? this.aim() : 0);
       }
       list = live.view(now, role.entity);
     } else {
@@ -696,15 +796,17 @@ export class Engine {
     this.entities = list;
 
     this.moveCamera(dt, now, list);
+    if (this.inRound) this.listen(list);
     // Somebody standing right where the camera is would fill the screen with the back of their head.
     const { x: cx, y: cy, z: cz } = this.camera.position;
-    const drawn = list.filter((e) => (e.id === this.following ? this.above || !this.rig.inside : cy > 2 || Math.hypot(e.x - cx, e.z - cz) > 0.45));
+    const head = this.world.floorAt(cx, cz) + 2;
+    const drawn = list.filter((e) => (e.id === this.following ? this.above || !this.rig.inside : cy > head || Math.hypot(e.x - cx, e.z - cz) > 0.45));
     const detectives = new Set(isLive ? room.round!.detectives.map((d) => d.entity) : []);
     // From above, walls hide whoever is right behind them.
     const { above } = this;
-    this.crowd.draw(drawn.filter((e) => !detectives.has(e.id)), now / 1000, dt, above);
+    this.crowd.draw(this.world, drawn.filter((e) => !detectives.has(e.id)), now / 1000, dt, above);
     this.sleuth.setOutfit(0, this.map);
-    this.sleuth.draw(drawn.filter((e) => detectives.has(e.id)), now / 1000, dt, above);
+    this.sleuth.draw(this.world, drawn.filter((e) => detectives.has(e.id)), now / 1000, dt, above);
 
     const left = phase === 'playing' ? live.timeLeft / room!.settings.duration : phase === 'reveal' ? 0.12 : 1;
     this.scenery.animate(now / 1000, Math.min(1, left));
@@ -719,9 +821,35 @@ export class Engine {
     this.updateSparks(dt);
     this.sweepLabels();
     if (!this.assassin) this.updateMinimap(now, list);
+    // The last thing to save on: drawing the shadows takes a second look at the whole place.
+    if (!this.renderer.shadowMap.autoUpdate) this.renderer.shadowMap.needsUpdate = ++this.frames % 3 === 0;
     this.renderer.render(this.scene, this.camera);
   };
   private dusk = 0.42;
+  private frames = 0;
+
+  /** Grunts, yelps and thuds, from wherever people are being thrown about. */
+  private listen(list: EntityState[]) {
+    for (const e of list) {
+      const before = this.loose.get(e.id);
+      const now = e.act === Act.Held || e.act === Act.Fly || e.act === Act.Down ? e.act : undefined;
+      if (before === now) continue;
+      if (now === undefined) this.loose.delete(e.id);
+      else this.loose.set(e.id, now);
+      const near = 1 - Math.hypot(e.x - this.free.x, e.z - this.free.z) / THUD_NOISE;
+      if (near <= 0) continue;
+      if (now === Act.Held) sound.lift(near);
+      if (now === Act.Fly) sound.toss(near);
+      if (now === Act.Down && before === Act.Fly) {
+        sound.thud(near);
+        this.burst(e.x, e.z, 10, ['#e8e2d4', '#cfc8b8', '#fffaf0']);
+        if (e.id === getState().role.entity) {
+          this.shake = 0.35;
+          buzz(120);
+        }
+      }
+    }
+  }
 
   private stroll(dt: number): EntityState[] {
     const t = this.extras;
@@ -745,8 +873,8 @@ export class Engine {
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
     const wide = w > 900;
-    // Results slide in from the side, or from below when there is no room at the side.
-    const sheet = w < h || w <= 640;
+    // Results slide in from the side, or from below on an upright phone. The stylesheet decides the same way.
+    const sheet = w <= 700 && h >= w;
     /** Where on screen the subject sits, so panels do not cover it: fractions from the centre. */
     let shift = 0;
     let raise = 0;
@@ -761,10 +889,10 @@ export class Engine {
           rig.pitch = 0.2;
         }
         this.following = me.id;
-        this.free.set(me.x, 0, me.z);
+        this.free.set(me.x, this.world.floorAt(me.x, me.z), me.z);
       } else this.following = null;
-      rig.follow(camera, this.world, this.free.x, this.free.z, dt, ASSASSIN_CAMERA_LENGTH);
-      focus.set(this.free.x, ASSASSIN_EYE_HEIGHT, this.free.z);
+      rig.follow(camera, this.world, this.free.x, this.free.y, this.free.z, dt, ASSASSIN_CAMERA_LENGTH);
+      focus.set(this.free.x, this.free.y + ASSASSIN_EYE_HEIGHT, this.free.z);
       pose.distance = ASSASSIN_CAMERA_LENGTH;
       pose.yaw = rig.yaw;
       pose.pitch = rig.pitch;
@@ -772,19 +900,22 @@ export class Engine {
       if (this.following !== me.id) {
         this.following = me.id;
         rig.yaw = me.h;
-        this.free.set(me.x, 0, me.z);
+        this.free.set(me.x, this.world.floorAt(me.x, me.z), me.z);
       }
       // Smooths over the small slides onto a bench. Being carried off somewhere is a cut.
       const far = Math.hypot(me.x - this.free.x, me.z - this.free.z) > 3;
       const k = far || !rig.length ? 1 : 1 - Math.exp(-dt * 20);
       this.free.x += (me.x - this.free.x) * k;
       this.free.z += (me.z - this.free.z) * k;
+      // Up and down with stairs, and with whatever else happens to people.
+      const floor = me.y ?? this.world.floorAt(me.x, me.z) + (me.act === Act.Held ? CARRY_HEIGHT * 0.6 : 0);
+      this.free.y += (floor - this.free.y) * (far ? 1 : 1 - Math.exp(-dt * 14));
       if (this.above) {
         // Upright phones would otherwise show a sliver of the place.
         const span = this.span * Math.max(1, (0.76 * h) / w);
-        rig.aim(camera, this.free.x, 0.6, this.free.z, span / 2 / Math.tan((ABOVE.fov / 2) * RAD), ABOVE.yaw, ABOVE.pitch);
-      } else rig.follow(camera, this.world, this.free.x, this.free.z, dt);
-      focus.set(this.free.x, 1.4, this.free.z);
+        rig.aim(camera, this.free.x, this.free.y + 0.6, this.free.z, span / 2 / Math.tan((ABOVE.fov / 2) * RAD), ABOVE.yaw, ABOVE.pitch);
+      } else rig.follow(camera, this.world, this.free.x, this.free.y, this.free.z, dt);
+      focus.set(this.free.x, this.free.y + 1.4, this.free.z);
       // Where the camera sets off from when the results come in.
       Object.assign(pose, this.above ? { distance: this.span / 2 / Math.tan((FOV / 2) * RAD), yaw: ABOVE.yaw, pitch: ABOVE.pitch } : { distance: rig.length, yaw: rig.yaw, pitch: rig.pitch });
     } else {
@@ -807,7 +938,8 @@ export class Engine {
           this.free.x = limit(this.free.x + Math.cos(DIR_ANGLE[d]) * speed);
           this.free.z = limit(this.free.z + Math.sin(DIR_ANGLE[d]) * speed);
         }
-        to = { x: this.free.x, y: 0.8, z: this.free.z, distance: 8 + rig.length * 2.2, yaw: rig.yaw, pitch: Math.max(0.6, rig.pitch) };
+        this.free.y = this.world.floorAt(this.free.x, this.free.z);
+        to = { x: this.free.x, y: this.free.y + 0.8, z: this.free.z, distance: 8 + rig.length * 2.2, yaw: rig.yaw, pitch: Math.max(0.6, rig.pitch) };
         ease = 9;
       }
       const k = 1 - Math.exp(-dt * ease);
@@ -856,11 +988,11 @@ export class Engine {
         this.angle = this.bestAngle(e);
       }
     }
-    if (step < 0) return { x: this.focus.x, y: 1, z: this.focus.z, distance: 9, yaw: this.pose.yaw, pitch: 0.5 };
+    if (step < 0) return { x: this.focus.x, y: this.world.floorAt(this.focus.x, this.focus.z) + 1, z: this.focus.z, distance: 9, yaw: this.pose.yaw, pitch: 0.5 };
     const p = stops[step];
     if (!p) return everybody;
     const e = list.find((x) => x.id === p.entity)!;
-    return { x: e.x, y: 1, z: e.z, distance: this.angle.room, yaw: this.angle.yaw, pitch: 0.35 };
+    return { x: e.x, y: this.world.floorAt(e.x, e.z) + 1, z: e.z, distance: this.angle.room, yaw: this.angle.yaw, pitch: 0.35 };
   }
   private angle = { yaw: 0, room: 5 };
   /** The way to look at somebody that leaves the camera the most room, preferably from the front. */
@@ -868,7 +1000,7 @@ export class Engine {
     let best = { yaw: 0, room: 0, score: -1 };
     for (let i = 0; i < 12; i++) {
       const yaw = (i * Math.PI) / 6;
-      const room = this.world.clip(e.x, 1.2, e.z, -Math.cos(yaw) * Math.cos(0.35), Math.sin(0.35), -Math.sin(yaw) * Math.cos(0.35), 5);
+      const room = this.world.clip(e.x, this.world.floorAt(e.x, e.z) + 1.2, e.z, -Math.cos(yaw) * Math.cos(0.35), Math.sin(0.35), -Math.sin(yaw) * Math.cos(0.35), 5);
       const score = room - Math.cos(yaw - e.h);
       if (score > best.score) best = { yaw, room, score };
     }
@@ -883,6 +1015,7 @@ export class Engine {
     let prompt = null as ReturnType<typeof getState>['prompt'];
     let progress = null as ReturnType<typeof getState>['progress'];
     let vent = null as ReturnType<typeof getState>['vent'];
+    let can = false;
 
     if (phase === 'reveal' && reveal && !this.assassin) {
       // Names come off one by one as the camera gets there.
@@ -922,7 +1055,7 @@ export class Engine {
           for (const s of this.world.slots) {
             if (s.kind !== o.kind) continue;
             // Prefer a free one, and do not flicker between two that are equally near.
-            const d = Math.hypot(s.x - me.x, s.z - me.z) + (this.occupied(s.id, me.id) ? 8 : 0) - (this.marks.get(o.kind) === s.id ? 0.8 : 0);
+            const d = this.world.gap(s, me) + (this.occupied(s.id, me.id) ? 8 : 0) - (this.marks.get(o.kind) === s.id ? 0.8 : 0);
             if (d < bestD) {
               best = s;
               bestD = d;
@@ -941,10 +1074,19 @@ export class Engine {
       }
       if (me && role.role === 'detective' && phase === 'playing' && live.me?.stage === Stage.Free) {
         this.reach.visible = true;
-        this.reach.position.set(me.x, 0.1, me.z);
+        this.reach.position.set(me.x, this.world.floorAt(me.x, me.z) + 0.1, me.z);
         vent = this.chooseVent(me);
       }
+      if (me && phase === 'playing' && !this.assassin && room.settings.throwing && live.hands === -1 && !live.custody && live.me?.stage === Stage.Free) {
+        const off = new Set([...room.round.detectives, ...room.round.prisoners].map((p) => p.entity));
+        // Leading somebody to jail takes both hands.
+        can = !(role.role === 'detective' && live.slip > 0) && !!withinReach(this.world, me, list.filter((e) => e.id !== me.id && !off.has(e.id) && (e.act < Act.Vent || e.act === Act.Stand)));
+      }
     }
+    if (live.hands < 0) this.windUp = 0;
+    const hands = { can, full: live.hands >= 0 && phase === 'playing', aloft: live.aloft, force: Math.round(this.force * 20) / 20 };
+    const held = getState().hands;
+    if (hands.can !== held.can || hands.full !== held.full || hands.aloft !== held.aloft || hands.force !== held.force) setState({ hands });
     if (!vent) this.ventTo = null;
     const was = getState().vent;
     if (vent?.to !== was?.to || vent?.wait !== was?.wait || vent?.towing !== was?.towing) setState({ vent });
@@ -957,7 +1099,10 @@ export class Engine {
     const camp = Math.ceil(live.camp);
     if (camp !== s.camp) setState({ camp });
     const giggle = { left: Math.ceil(live.giggle), rest: Math.ceil(live.rest) };
-    if (giggle.left !== s.giggle.left || giggle.rest !== s.giggle.rest) setState({ giggle });
+    if (giggle.left !== s.giggle.left || giggle.rest !== s.giggle.rest) {
+      if (phase === 'playing' && giggle.left > 0 && giggle.left <= 5 && giggle.left < s.giggle.left) buzz(15);
+      setState({ giggle });
+    }
     if (progress?.value !== s.progress?.value || progress?.label !== s.progress?.label) setState({ progress });
   }
   private readonly marks = new Map<string, number>();
@@ -1021,7 +1166,7 @@ export class Engine {
   /** Whether somebody is visibly using a spot. Worked out from the picture alone. */
   private occupied(slot: number, me: number): boolean {
     const s = this.world.slots[slot];
-    return this.entities.some((e) => e.id !== me && e.act >= Act.Sit && e.act <= Act.Play && Math.hypot(e.x - s.px, e.z - s.pz) < 0.35);
+    return this.entities.some((e) => e.id !== me && isBusy(e.act) && Math.hypot(e.x - s.px, e.z - s.pz) < 0.35);
   }
 
   /** For automated tests only. */
@@ -1038,6 +1183,8 @@ export class Engine {
       looking: this.mouse.looking,
       target: this.targetId,
       rest: live.rest,
+      hands: getState().hands,
+      height: this.free.y,
       entities: this.entities.map((e) => ({ ...e, screen: this.project(e.x, 0.85, e.z).slice(0, 2) })),
       calls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,

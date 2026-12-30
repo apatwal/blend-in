@@ -4,9 +4,9 @@ import * as THREE from 'three';
  * The collection. Every picture is painted here, from a fixed seed, so that friends in
  * different places can talk about the same duck.
  */
-type G = CanvasRenderingContext2D;
-type Rand = (a: number, b: number) => number;
-type Painter = (g: G, w: number, h: number, r: Rand) => void;
+export type G = CanvasRenderingContext2D;
+export type Rand = (a: number, b: number) => number;
+export type Painter = (g: G, w: number, h: number, r: Rand) => void;
 
 function seeded(seed: number): Rand {
   let s = seed * 7919 + 13;
@@ -15,21 +15,21 @@ function seeded(seed: number): Rand {
     return a + ((s - 1) / 2147483646) * (b - a);
   };
 }
-const TAU = Math.PI * 2;
-const INK = '#2a1f28';
-const LOUD = ['#e4553a', '#ffb52e', '#1f8a7d', '#ee8fa5', '#3f6fb5', '#6b4168', '#f7ecd4', '#8cc0d6', '#7db554'];
+export const TAU = Math.PI * 2;
+export const INK = '#2a1f28';
+export const LOUD = ['#e4553a', '#ffb52e', '#1f8a7d', '#ee8fa5', '#3f6fb5', '#6b4168', '#f7ecd4', '#8cc0d6', '#7db554'];
 const fill = (g: G, c: string, draw: () => void) => {
   g.fillStyle = c;
   g.beginPath();
   draw();
   g.fill();
 };
-const oval = (g: G, c: string, x: number, y: number, rx: number, ry: number, turn = 0) => fill(g, c, () => g.ellipse(x, y, rx, ry, turn, 0, TAU));
-const poly = (g: G, c: string, ...p: number[]) => fill(g, c, () => { for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); });
-const pick = (r: Rand, list: string[]) => list[Math.floor(r(0, list.length - 0.001))];
+export const oval = (g: G, c: string, x: number, y: number, rx: number, ry: number, turn = 0) => fill(g, c, () => g.ellipse(x, y, rx, ry, turn, 0, TAU));
+export const poly = (g: G, c: string, ...p: number[]) => fill(g, c, () => { for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); });
+export const pick = (r: Rand, list: string[]) => list[Math.floor(r(0, list.length - 0.001))];
 
 /** Visible brushwork over whatever is there. */
-function brush(g: G, w: number, h: number, r: Rand, n = 420) {
+export function brush(g: G, w: number, h: number, r: Rand, n = 420) {
   g.lineCap = 'round';
   for (let i = 0; i < n; i++) {
     const [x, y, a, l] = [r(0, w), r(0, h), r(-0.6, 0.6), r(8, 34)];
@@ -79,7 +79,7 @@ const sitter = ({ back, coat, skin = '#e9b48c', extra, bald, eyes = true }: Sitt
   brush(g, w, h, r);
 };
 
-const PORTRAITS: Painter[] = [
+export const PORTRAITS: Painter[] = [
   // The Duke
   sitter({
     back: ['#5d7f6a', '#1f3a34'], coat: '#7a2f22',
@@ -261,7 +261,7 @@ const PORTRAITS: Painter[] = [
   },
 ];
 
-const ABSTRACTS: Painter[] = [
+export const ABSTRACTS: Painter[] = [
   // Rainbow that gave up
   (g, w, h, r) => {
     g.fillStyle = '#f7ecd4';
@@ -419,22 +419,28 @@ const COLUMNS = 5;
 
 /** One texture with all the pictures on it, and where to find each one. */
 export function collection(works: { kind: 'portrait' | 'abstract'; w: number; h: number }[]) {
-  const c = document.createElement('canvas');
-  c.width = CELL * COLUMNS;
-  c.height = CELL * Math.ceil(works.length / COLUMNS);
-  const g = c.getContext('2d')!;
   const counts = { portrait: 0, abstract: 0 };
-  const frames = works.map(({ kind, w, h }, i) => {
+  return exhibition(works.map(({ kind, w, h }) => {
+    const set = kind === 'portrait' ? PORTRAITS : ABSTRACTS;
+    return { paint: set[counts[kind]++ % set.length], w, h };
+  }), COLUMNS);
+}
+/** The same for pictures picked by hand. */
+export function exhibition(works: { paint: Painter; w: number; h: number }[], columns: number) {
+  const c = document.createElement('canvas');
+  c.width = CELL * columns;
+  c.height = CELL * Math.ceil(works.length / columns);
+  const g = c.getContext('2d')!;
+  const frames = works.map(({ paint, w, h }, i) => {
     const scale = CELL / Math.max(w, h);
     const [pw, ph] = [w * scale, h * scale];
-    const [x, y] = [(i % COLUMNS) * CELL, Math.floor(i / COLUMNS) * CELL];
-    const set = kind === 'portrait' ? PORTRAITS : ABSTRACTS;
+    const [x, y] = [(i % columns) * CELL, Math.floor(i / columns) * CELL];
     g.save();
     g.translate(x, y);
     g.beginPath();
     g.rect(0, 0, pw, ph);
     g.clip();
-    set[counts[kind]++ % set.length](g, pw, ph, seeded(i + 1));
+    paint(g, pw, ph, seeded(i + 1));
     g.restore();
     // A hair inside the edge, so neighbours do not bleed in.
     return { u0: (x + 2) / c.width, u1: (x + pw - 2) / c.width, v0: 1 - (y + ph - 2) / c.height, v1: 1 - (y + 2) / c.height };

@@ -31,6 +31,8 @@ export interface AppState {
   giggle: { left: number; rest: number };
   /** 1 being led to jail, 2 in it. `slip` is the time until prisoners get away. */
   custody: { state: 0 | 1 | 2; slip: number };
+  /** Somebody within reach could be picked up, or already is; or somebody else has picked up this player. And how far a throw has been wound up, 0..1. */
+  hands: { can: boolean; full: boolean; aloft: boolean; force: number };
   /** The sprint bar, 0..1 in small steps. */
   stamina: { level: number; winded: boolean };
   /** Whole seconds until loitering opens the jail, or -1. */
@@ -46,13 +48,18 @@ export interface AppState {
   touch: boolean;
   /** Which player the end-of-round camera is showing. */
   spotlight: string | null;
+  /** Which touch controls this person has used before. Those are not explained again. */
+  learned: ReadonlySet<Lesson>;
 }
+export type Lesson = 'walk' | 'look' | 'mark' | 'zoom';
+const LEARNED_KEY = 'blendin.learned';
 
 export const NO_ROLE: PrivateRole = { role: 'spectator', entity: null, objectives: [], friends: [] };
 
 let state: AppState = {
   link: 'connecting', resuming: false, seat: null, room: null, role: NO_ROLE, reveal: null, toasts: [], message: '',
-  timeLeft: 0, respawn: 0, roundScore: 0, shotWait: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, stamina: { level: 1, winded: false }, camp: -1, vent: null, target: 'none', muted: false, looking: false, touch: false, spotlight: null,
+  timeLeft: 0, respawn: 0, roundScore: 0, shotWait: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, hands: { can: false, full: false, aloft: false, force: 0 }, stamina: { level: 1, winded: false }, camp: -1, vent: null, target: 'none', muted: false, looking: false, touch: false, spotlight: null,
+  learned: new Set((localStorage.getItem(LEARNED_KEY) ?? '').split(' ') as Lesson[]),
 };
 const listeners = new Set<() => void>();
 
@@ -68,6 +75,13 @@ const subscribe = (l: () => void) => {
 };
 export function useApp<T>(select: (s: AppState) => T): T {
   return useSyncExternalStore(subscribe, () => select(state));
+}
+
+export function learn(lesson: Lesson) {
+  if (state.learned.has(lesson)) return;
+  const learned = new Set([...state.learned, lesson]);
+  localStorage.setItem(LEARNED_KEY, [...learned].join(' ').trim());
+  setState({ learned });
 }
 
 let nextToast = 1;
