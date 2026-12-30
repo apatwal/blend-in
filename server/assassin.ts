@@ -13,6 +13,8 @@ const REWIND_TICKS = Math.round(VIEW_DELAY_MS / (DT * 1000));
 interface AimTarget {
   x: number;
   z: number;
+  /** Height of the floor underfoot. */
+  floor: number;
   height: number;
 }
 
@@ -121,7 +123,7 @@ export class AssassinRound {
 
   private pose(b: Body): AimTarget {
     return {
-      x: b.x, z: b.z,
+      x: b.x, z: b.z, floor: this.world.floorAt(b.x, b.z),
       height: b.stage === Stage.Acting && kindInfo(this.world.slots[b.slot].kind).seated ? 1.2 : 1.75,
     };
   }
@@ -137,7 +139,8 @@ export class AssassinRound {
     const dz = Math.sin(yaw);
     const flat = Math.cos(pitch);
     const dy = -Math.sin(pitch);
-    let nearest = this.world.clip(me.x, ASSASSIN_EYE_HEIGHT, me.z, dx * flat, dy, dz * flat, RANGE);
+    const eye = this.world.floorAt(me.x, me.z) + ASSASSIN_EYE_HEIGHT;
+    let nearest = this.world.clip(me.x, eye, me.z, dx * flat, dy, dz * flat, RANGE);
     let hit: number | null = null;
     const poses = by.computer ? this.targets() : this.history[0] ?? this.targets();
     const fresh = new Set([...this.parts.values()].filter((p) => !p.left && this.tick - p.spawnedAt <= REWIND_TICKS).map((p) => p.entity));
@@ -153,10 +156,10 @@ export class AssassinRound {
       let entry = Math.max(0, (ahead - half) / flat);
       let exit = (ahead + half) / flat;
       if (Math.abs(dy) < 1e-6) {
-        if (target.height < ASSASSIN_EYE_HEIGHT) continue;
+        if (target.floor + target.height < eye || target.floor > eye) continue;
       } else {
-        const bottom = (0.15 - ASSASSIN_EYE_HEIGHT) / dy;
-        const top = (target.height - ASSASSIN_EYE_HEIGHT) / dy;
+        const bottom = (target.floor + 0.15 - eye) / dy;
+        const top = (target.floor + target.height - eye) / dy;
         entry = Math.max(entry, Math.min(bottom, top));
         exit = Math.min(exit, Math.max(bottom, top));
       }
@@ -227,7 +230,7 @@ export class AssassinRound {
     }
     if (!target) return;
     p.clue = null;
-    this.shoot(p.playerId, Math.atan2(target.z - me.z, target.x - me.x), Math.atan2(ASSASSIN_EYE_HEIGHT - target.height * 0.7, Math.hypot(target.x - me.x, target.z - me.z)));
+    this.shoot(p.playerId, Math.atan2(target.z - me.z, target.x - me.x), Math.atan2(this.world.floorAt(me.x, me.z) + ASSASSIN_EYE_HEIGHT - target.floor - target.height * 0.7, Math.hypot(target.x - me.x, target.z - me.z)));
   }
 
   step() {

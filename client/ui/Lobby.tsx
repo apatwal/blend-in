@@ -23,6 +23,7 @@ const ROWS: Row[] = [
   { key: 'calm', label: 'Errands calm giggles', needs: 'giggles' },
   { key: 'sprint', label: 'Sprinting' },
   { key: 'minimap', label: 'Minimap' },
+  { key: 'throwing', label: 'Throwing people' },
   { key: 'camping', label: 'Jail camping limit', show: seconds('None') },
 ];
 
@@ -204,18 +205,19 @@ export function Lobby() {
           <p>You look exactly like every NPC. Run your four errands, dawdle, look bored. Last until the clock runs out.</p>
           <p>Get caught and it’s off to {jail.name}. A friend at the door can let everybody out.{settings.minimap && ' Your friends are green on your map.'}</p>
           <p>Goof off for points, then run and vanish. {settings.giggles > 0 && <> Hold it in too long and it comes out by itself.{settings.calm && ' Errands calm you down.'}</>}</p>
+          {settings.throwing && <p>Pick up whoever is next to you and throw them, over a railing if there is one. NPCs never do that, so check who’s watching.</p>}
           {touch
-            ? <p className="keys">Drag on the left to walk and on the right to look around. The big button does the errand. Hold Run and slide to look while running.</p>
-            : <p className="keys"><kbd>WASD</kbd> walk {settings.sprint && <><kbd>Shift</kbd> run </>}<kbd>Mouse</kbd> look around <kbd>E</kbd> do an errand <kbd>Space</kbd> goof off <kbd>V</kbd> first person</p>}
+            ? <p className="keys">Drag on the left to walk and on the right to look around. The big button does the errand.{settings.throwing && ' Tap somebody next to you to pick them up.'} Hold Run and slide to look while running.</p>
+            : <p className="keys"><kbd>WASD</kbd> walk {settings.sprint && <><kbd>Shift</kbd> run </>}<kbd>Mouse</kbd> look around <kbd>E</kbd> do an errand {settings.throwing && <><kbd>F</kbd> pick up, hold to throw </>}<kbd>Space</kbd> goof off <kbd>V</kbd> first person</p>}
         </Fold>
         <Fold title="If you’re the detective">
           <p>You see it all from above, and somebody out there is walking a little too purposefully. Get close and tag them, but not through a wall. Tag an innocent NPC and you lose a guess.</p>
           <p>Walk your catch to {jail.name} within {TOW_SECONDS} seconds or they slip away. Hold everybody at once to win.{settings.camping > 0 && ` Stay within ${CAMP_RANGE} metres of the door for ${settings.camping} seconds and ${jail.keeper} lets everyone out.`}</p>
-          <p>NPCs never goof off. When you hear a boing, follow the marker.</p>
+          <p>NPCs never goof off. When you hear a boing, follow the marker.{settings.throwing && ' They never throw anybody either, but you can.'}</p>
           <p>Floor vents take you across the map in a second. Stand on one, {touch ? 'face another and press Vent' : <>point at another and press <kbd>E</kbd></>}. Not with a prisoner.</p>
           {touch
             ? <p className="keys">Drag on the left to walk. Tap somebody to mark them, then press Tag.</p>
-            : <p className="keys"><kbd>WASD</kbd> walk {settings.sprint && <><kbd>Shift</kbd> run </>}<kbd>Click</kbd> somebody to tag them <kbd>Space</kbd> tag the marked one <kbd>Q</kbd> switch <kbd>E</kbd> vent <kbd>Wheel</kbd> zoom</p>}
+            : <p className="keys"><kbd>WASD</kbd> walk {settings.sprint && <><kbd>Shift</kbd> run </>}<kbd>Click</kbd> somebody to tag them <kbd>Space</kbd> tag the marked one <kbd>Q</kbd> switch <kbd>E</kbd> vent {settings.throwing && <><kbd>F</kbd> pick up, hold to throw </>}<kbd>Wheel</kbd> zoom</p>}
         </Fold>
       </div>}
     </section>

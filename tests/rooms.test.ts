@@ -27,7 +27,7 @@ describe('rooms', () => {
     a.sock.emit('settings', { guesses: 1 });
     host.sock.emit('settings', { map: 'nowhere' as never, guesses: 99, npcCount: 1000, duration: NaN, sprint: false, minimap: 'yes' as never, detectives: 3 });
     await until(() => host.room.settings.guesses === 10, 'settings');
-    expect(host.room.settings).toEqual({ map: 'square', guesses: 10, npcCount: 100, duration: 180, giggles: 45, detectives: 3, camping: 30, calm: true, sprint: false, minimap: true, computer: false });
+    expect(host.room.settings).toEqual({ map: 'square', guesses: 10, npcCount: 100, duration: 180, giggles: 45, detectives: 3, camping: 30, calm: true, sprint: false, minimap: true, throwing: true, computer: false });
     expect(await host.start()).toEqual({ ok: true });
   });
 

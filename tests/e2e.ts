@@ -1,8 +1,8 @@
 /**
  * Plays the built game in real browsers with real key presses and clicks.
- * Six rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made of
+ * Seven rooms run side by side: one shared by Chrome and WebKit (Safari's engine), one made of
  * several tabs of the same browser, one of phones played by touch, one at school, one at the museum,
- * and one with the computer as everybody else. Afterwards, one goes through all sorts of screens.
+ * one at the gallery, and one with the computer as everybody else. Afterwards, one goes through all sorts of screens.
  *
  *   npm run build && npm run test:e2e
  *   npm run test:e2e -- phones          only the named rooms
@@ -14,7 +14,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit, type Browser, type CDPSession, type Page } from 'playwright';
 import { SETTING_LIMITS } from '../shared/constants';
-import { KIND_LIST, KINDS, type Kind } from '../shared/map';
+import { Act, KIND_LIST, KINDS, type Kind } from '../shared/map';
 import { worldOf, type MapId } from '../shared/maps';
 import { wrap } from '../shared/sim';
 import type { EntityState } from '../shared/snapshot';
@@ -32,7 +32,7 @@ const app = createApp({
 });
 const url = `http://localhost:${await app.listen(0)}`;
 
-type View = { me: number | null; map: MapId; zoom: number; yaw: number; pitch: number; captured: boolean; looking: boolean; above: boolean; target: number | null; rest: number; entities: (EntityState & { screen: [number, number] })[] };
+type View = { me: number | null; map: MapId; zoom: number; yaw: number; pitch: number; captured: boolean; looking: boolean; above: boolean; target: number | null; rest: number; hands: { can: boolean; full: boolean; force: number }; height: number; entities: (EntityState & { screen: [number, number] })[] };
 /** Eighth turns from straight ahead, clockwise. */
 const KEYS: string[][] = [['w'], ['w', 'd'], ['d'], ['d', 's'], ['s'], ['s', 'a'], ['a'], ['a', 'w']];
 const angle = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(to.z - from.z, to.x - from.x);
@@ -836,6 +836,133 @@ async function museumRoom(chrome: Browser) {
   say('museum', `${det.name} caught both of them`);
 }
 
+/** The Grand Gallery: up the stairs, and other people down again without using them. */
+async function galleryRoom(chrome: Browser) {
+  const world = worldOf('gallery');
+  const tabs = await Promise.all([Tab.open(chrome, 'Ivy'), Tab.open(chrome, 'Ned'), Tab.phone(chrome, 'Sol', 390, 760)]);
+  const code = await tabs[0].create();
+  await tabs[0].page.getByRole('radio', { name: 'The Grand Gallery' }).click();
+  for (let i = 0; i < 12; i++) await tabs[0].click('Raise: Round length');
+  await tabs[0].sees('6:00');
+  await Promise.all(tabs.slice(1).map((t) => t.join(code)));
+  await tabs[1].sees('The Grand Gallery');
+  await tabs[0].page.waitForTimeout(1500);
+  await tabs[0].shot('gallery-lobby');
+  await Promise.all(tabs.map((t) => t.tidy('gallery lobby')));
+  await tabs[0].click('Start the round');
+  const { det, under } = await roles(tabs);
+  await det.sees('The case');
+  await det.crowded();
+  assert.equal((await det.view()).map, 'gallery');
+  const [a, b] = [...under].sort((p, q) => Number(!!p.fingers) - Number(!!q.fingers));
+  const at = (id: number) => (v: View) => v.entities.find((e) => e.id === id)!;
+  const players = new Set(await Promise.all(tabs.map(async (t) => (await t.view()).me!)));
+
+  await a.walk(() => ({ x: 5.8, z: -12.2 }), 0.8);
+  assert.ok((await a.view()).height < 0.1, 'the gallery is downstairs');
+  await a.shot('gallery-stairs');
+  await a.walk(() => ({ x: -5.4, z: -14.6 }), 0.8);
+  assert.ok((await a.view()).height > 3.2, 'the stairs lead up');
+  say('gallery', `${a.name} climbed the stairs to the balcony`);
+
+  /** Gets hold of an NPC in some part of the building, however each device does that. */
+  const lift = async (t: Tab, where: (e: EntityState) => boolean): Promise<number> => {
+    for (const end = Date.now() + 60_000; Date.now() < end; ) {
+      const v = await t.view();
+      const me = at(v.me!)(v);
+      const near = v.entities.filter((e) => !players.has(e.id) && (e.act < Act.Vent || e.act === Act.Stand) && where(e)).sort((p, q) => world.gap(p, me) - world.gap(q, me))[0];
+      if (!near) {
+        await t.page.waitForTimeout(200);
+        continue;
+      }
+      await t.walk((w) => at(near.id)(w) ?? near, 1).catch(() => {});
+      if (!(await t.view()).hands.can) continue;
+      if (!t.fingers) await t.page.keyboard.press('f');
+      else {
+        const button = t.page.getByRole('button', { name: 'Lift' });
+        if (await button.count()) await button.tap({ timeout: 500 }).catch(() => {});
+        else await t.fingers.tap(3, ...at(near.id)(await t.view()).screen);
+      }
+      for (let i = 0; i < 6; i++) {
+        await t.page.waitForTimeout(80);
+        const w = await t.view();
+        if (w.hands.full) return w.entities.find((e) => e.act === Act.Held)!.id;
+      }
+    }
+    throw new Error(`${t.name} never got hold of anybody`);
+  };
+  /** Holds on for a moment, then lets go. Returns what others saw happen. */
+  const toss = async (t: Tab, id: number, witness: Tab, shot: string) => {
+    const box = t.fingers && (await t.page.locator('.pad .throw').boundingBox())!;
+    if (box) await t.fingers!.press(4, box.x + box.width / 2, box.y + box.height / 2);
+    else await t.page.keyboard.down('f');
+    await t.page.waitForTimeout(1250);
+    assert.ok((await t.view()).hands.force > 0.8, 'holding on winds up');
+    await t.tidy('winding up');
+    if (box) await t.fingers!.lift(4);
+    else await t.page.keyboard.up('f');
+    const seen = new Set<number>();
+    for (let i = 0; i < 40 && !seen.has(Act.Down); i++) {
+      await witness.page.waitForTimeout(40);
+      seen.add(at(id)(await witness.view()).act);
+      if (i === 5) await t.shot(shot);
+    }
+    assert.ok(seen.has(Act.Fly) && seen.has(Act.Down), `${id} flew and came down (${[...seen]})`);
+    return at(id)(await witness.view());
+  };
+
+  const balcony = (e: EntityState) => e.x > -7.6 && e.x < -3.8 && e.z > -13.5 && e.z < 1.5;
+  let fell: EntityState | null = null;
+  for (let i = 0; i < 4 && !fell; i++) {
+    const id = await lift(a, balcony);
+    if (i === 0) {
+      await a.sees('Put down');
+      await a.tidy('hands full');
+      // A tap is not a throw.
+      await a.page.keyboard.press('f');
+      await a.page.waitForTimeout(300);
+      assert.equal(at(id)(await a.view()).act === Act.Fly, false);
+      assert.equal((await a.view()).hands.full, false, 'a tap puts people down');
+      continue;
+    }
+    // Up to the railing, and over it.
+    await a.walk((v) => ({ x: -4.2, z: Math.max(-12.5, Math.min(1, at(v.me!)(v).z)) }), 0.5);
+    if (!(await a.view()).hands.full) continue;
+    await a.face(0);
+    const down = await toss(a, id, det, 'gallery-throw');
+    if (down.x > -3.4) fell = down;
+  }
+  assert.ok(fell && world.floorAt(fell.x, fell.z) < 3, 'over the railing is downstairs');
+  say('gallery', `${a.name} picked up an NPC and threw them off the balcony`);
+
+  for (const t of [b, det]) {
+    const id = await lift(t, () => true);
+    await t.page.waitForTimeout(250);
+    await t.shot(t === det ? 'gallery-guard' : 'gallery-lift');
+    await t.tidy('hands full');
+    await toss(t, id, a, t === det ? 'gallery-guard-throw' : 'gallery-throw-2');
+    say('gallery', `${t.name}${t.fingers ? ', on a phone,' : ''} threw somebody as ${t === det ? 'the detective' : 'undercover'}`);
+  }
+
+  await runErrand(a);
+  await a.shot('gallery-errand');
+  const prey = (await a.view()).me!;
+  const caught = () => a.has(/You’ve been caught|Locked in the holding cell/);
+  for (let i = 0; i < 20 && !(await caught()); i++) {
+    await det.walk(at(prey), 1.7);
+    await det.accuse(prey);
+    await det.page.waitForTimeout(350);
+  }
+  assert.ok(await caught(), `${det.name} caught ${a.name}`);
+  await det.walk(() => world.jail.door, 1.4);
+  await a.sees('Locked in the holding cell', 3000);
+  await a.page.waitForTimeout(600);
+  await Promise.all(tabs.map((t) => t.tidy('somebody in the holding cell')));
+  await a.shot('gallery-jailed');
+  await det.shot('gallery-cell');
+  say('gallery', `${a.name} was caught and locked up in security`);
+}
+
 const flags = ['--use-angle=default', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
 /** Nobody else around: walking about, hiding from the computer and looking for it. Then hiding from it together. */
 async function soloRoom(chrome: Browser) {
@@ -1029,7 +1156,7 @@ async function sizesRoom(chrome: Browser) {
 const [chrome, safari] = await Promise.all([chromium.launch({ channel: 'chrome', args: flags }), webkit.launch()]);
 let failed = false;
 try {
-  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari), school: () => schoolRoom(chrome), museum: () => museumRoom(chrome), solo: () => soloRoom(chrome) };
+  const rooms = { mixed: () => mixedRoom(chrome, safari), tabs: () => tabRoom(chrome), phones: () => phoneRoom(chrome, safari), school: () => schoolRoom(chrome), museum: () => museumRoom(chrome), gallery: () => galleryRoom(chrome), solo: () => soloRoom(chrome) };
   const later = { sizes: () => sizesRoom(chrome) };
   const only = process.argv.slice(2);
   const play = (some: Record<string, () => Promise<void>>) => Promise.allSettled(Object.entries(some).filter(([name]) => !only.length || only.includes(name)).map(([, run]) => run()));

@@ -9,6 +9,8 @@ export const controls = {
   act: () => {},
   /** Jump about and pull a face. */
   goof: () => {},
+  /** Pick somebody up, or put them down with a tap and throw them by holding on for a while. */
+  grab: (_down: boolean) => {},
   /** Hold down to run. */
   run: false,
   /** Where the minimap is to be drawn, while it is on screen. */

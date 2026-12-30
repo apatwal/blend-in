@@ -1,4 +1,4 @@
-import { BODY_RADIUS, DT, INTERACT_RANGE } from './constants';
+import { BODY_RADIUS, CARRY_HEIGHT, CARRY_SECONDS, DT, GRAVITY, INTERACT_RANGE, LIFT_COOLDOWN, LIFT_RANGE, THROW_RISE, THROW_SPEED } from './constants';
 import { kindInfo, type Kind } from './map';
 import { begin, DIR_ANGLE, dirOf, makeBody, release, Stage, stepBody, wrap, type Body, type Dir } from './sim';
 import type { Point, World } from './world';
@@ -57,6 +57,11 @@ export class Brain {
       return { dir: 0, interact: false };
     }
     if (b.daze > 0) {
+      this.rest(rand(0.4, 2));
+      return { dir: 0, interact: false };
+    }
+    if (b.stage === Stage.Held || b.stage === Stage.Fly || b.stage === Stage.Down) {
+      // Takes a moment to get over it.
       this.rest(rand(0.4, 2));
       return { dir: 0, interact: false };
     }
@@ -241,6 +246,22 @@ export class Brain {
   }
 }
 
+/** Whom somebody standing here would pick up: whoever is nearest, and preferably in front. */
+export function withinReach<T extends Point>(world: World, me: Point & { h: number }, people: T[]): T | null {
+  let best: T | null = null;
+  let bestScore = Infinity;
+  for (const p of people) {
+    const d = world.gap(me, p);
+    if (d > LIFT_RANGE || !world.clearLine(me.x, me.z, p.x, p.z, 0.05)) continue;
+    const ahead = ((p.x - me.x) * Math.cos(me.h) + (p.z - me.z) * Math.sin(me.h)) / (d || 1);
+    const score = d * (1.6 - ahead * 0.6);
+    if (score >= bestScore) continue;
+    best = p;
+    bestScore = score;
+  }
+  return best;
+}
+
 /** Every character in the square, whoever is steering them. */
 export class Town {
   bodies: Body[] = [];
@@ -270,7 +291,7 @@ export class Town {
 
   interact(i: number) {
     const b = this.bodies[i];
-    if (b.daze > 0 || b.goof > 0) return;
+    if (b.daze > 0 || b.goof > 0 || b.carrying >= 0 || b.stage >= Stage.Held) return;
     if (b.stage !== Stage.Free) {
       this.free(i);
       return;
@@ -281,12 +302,102 @@ export class Town {
     begin(b, s.id);
   }
 
-  /** Stops the body's activity and makes its slot available again. */
+  /** Puts a body back on its feet: stops its activity, makes its slot available again, and ends any carrying and flying. */
   free(i: number) {
     const b = this.bodies[i];
+    if (b.carrying >= 0) this.letDown(i);
+    if (b.stage === Stage.Held) this.letDown(this.bodies.findIndex((c) => c.carrying === i));
+    if (b.stage === Stage.Fly) this.land(b);
     const { slot } = b;
     release(this.world, b);
     if (slot >= 0) this.owner[slot] = -1;
+  }
+
+  /** Whoever this body could pick up right now, of those that `may` be. */
+  liftable(i: number, may: (j: number) => boolean): number | null {
+    const people = this.bodies.flatMap((b, id) => (id !== i && !this.gone.has(id) && b.stage <= Stage.Acting && b.carrying < 0 && may(id) ? [{ id, x: b.x, z: b.z }] : []));
+    return withinReach(this.world, this.bodies[i], people)?.id ?? null;
+  }
+  /** Picks somebody up, whatever they were doing. */
+  lift(i: number, j: number) {
+    this.free(j);
+    const [a, b] = [this.bodies[i], this.bodies[j]];
+    a.carrying = j;
+    b.goof = b.sprint = b.daze = b.t = 0;
+    b.moving = b.running = false;
+    b.stage = Stage.Held;
+    this.hold(a, b);
+  }
+  /** Overhead, lying across. */
+  private hold(a: Body, b: Body) {
+    b.x = a.x;
+    b.z = a.z;
+    b.h = a.h + Math.PI / 2;
+  }
+  private emptyHands(i: number): Body {
+    const a = this.bodies[i];
+    const b = this.bodies[a.carrying];
+    a.carrying = -1;
+    a.arms = LIFT_COOLDOWN;
+    return b;
+  }
+  /** Sets whoever is being carried on their feet again, in front if there is room. */
+  letDown(i: number) {
+    const a = this.bodies[i];
+    if (!a || a.carrying < 0) return;
+    const b = this.emptyHands(i);
+    const spot = [0, 1, -1, 2, -2, 3, -3, 4].map((k) => ({ x: a.x + Math.cos(a.h + k * EIGHTH) * 0.8, z: a.z + Math.sin(a.h + k * EIGHTH) * 0.8 }))
+      .find((p) => this.world.isFree(p.x, p.z) && this.world.clearLine(a.x, a.z, p.x, p.z));
+    Object.assign(b, spot ?? { x: a.x, z: a.z }, { h: a.h });
+    release(this.world, b);
+  }
+  /** Throws whoever is being carried straight ahead, as hard as `force` says, 0..1. */
+  toss(i: number, force: number) {
+    const a = this.bodies[i];
+    if (a.carrying < 0) return;
+    const b = this.emptyHands(i);
+    const between = ([lo, hi]: [number, number]) => lo + (hi - lo) * force;
+    const speed = between(THROW_SPEED);
+    Object.assign(b, {
+      stage: Stage.Fly, t: 0, x: a.x, z: a.z, h: a.h, y: this.world.floorAt(a.x, a.z) + CARRY_HEIGHT,
+      vx: Math.cos(a.h) * speed, vz: Math.sin(a.h) * speed, vy: between(THROW_RISE),
+    });
+  }
+  private land(b: Body) {
+    Object.assign(b, this.world.footing(b.x, b.z), { stage: Stage.Down, t: 0, vx: 0, vy: 0, vz: 0 });
+  }
+  private fly(b: Body) {
+    const { world } = this;
+    const middle = b.y + 0.4;
+    b.t += DT;
+    const x = b.x + b.vx * DT;
+    if (world.solid(x, middle, b.z)) b.vx *= -0.3;
+    else b.x = x;
+    const z = b.z + b.vz * DT;
+    if (world.solid(b.x, middle, z)) b.vz *= -0.3;
+    else b.z = z;
+    b.vy -= GRAVITY * DT;
+    const up = b.vy * DT;
+    // Bumps against ceilings, and slides along the tops of lockers until there is a way down.
+    if (world.solid(b.x, middle + up + (up > 0 ? 0.4 : 0), b.z)) b.vy = 0;
+    else b.y += up;
+    if (b.y <= world.floorAt(b.x, b.z) || b.t > 5) this.land(b);
+  }
+  /** Moves whoever is not on their own feet. Comes last in a tick, once everybody else is where they are going to be. */
+  stepLifted() {
+    this.bodies.forEach((a, i) => {
+      a.arms = Math.max(0, a.arms - DT);
+      if (a.stage === Stage.Fly) this.fly(a);
+      if (a.carrying < 0) return;
+      const b = this.bodies[a.carrying];
+      b.t += DT;
+      if (b.t >= CARRY_SECONDS) this.letDown(i);
+      else this.hold(a, b);
+    });
+  }
+  /** Everybody back on their feet, for when time stops. */
+  allDown() {
+    this.bodies.forEach((b, i) => { if (b.carrying >= 0 || b.stage >= Stage.Held) this.free(i); });
   }
 
   /** Moves one body. Returns the activity it completed on this tick, if any. */
@@ -321,6 +432,8 @@ export class Town {
       for (let j = 0; j < n; j++) {
         if (i === j || this.gone.has(j)) continue;
         const b = this.bodies[j];
+        // Nobody bumps into people overhead.
+        if (b.stage === Stage.Held || b.stage === Stage.Fly) continue;
         const dx = a.x - b.x;
         const dz = a.z - b.z;
         const d2 = dx * dx + dz * dz;

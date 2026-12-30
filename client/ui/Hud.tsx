@@ -135,8 +135,20 @@ function Action() {
   const custody = useApp((s) => s.custody);
   const looking = useApp((s) => s.looking);
   const vent = useApp((s) => s.vent);
+  const hands = useApp((s) => s.hands);
+  const throwing = useApp((s) => s.room!.settings.throwing);
+  const lift = throwing && <> · <kbd className={hands.can ? 'on' : undefined}>F</kbd> pick {hands.can ? 'them' : 'people'} up</>;
   const look = looking ? <><kbd>Mouse</kbd> look</> : <><kbd>Click</kbd> to look around</>;
   const free = looking && <> · <kbd>Esc</kbd> free the cursor</>;
+  if (hands.aloft) return <p className="prompt cold">Somebody’s got you!</p>;
+  if (hands.full) {
+    return (
+      <div className="prompt busy">
+        <span>{touch ? 'Hold Throw, then let go' : <><kbd>F</kbd> Put down · hold <kbd>F</kbd> Throw</>}</span>
+        <div className="bar"><i style={{ transform: `scaleX(${hands.force})` }} /></div>
+      </div>
+    );
+  }
   if (role === 'detective') {
     const crawl = vent && !vent.wait && !vent.towing && <>{!touch && <kbd>E</kbd>} Vent to {vent.to}</>;
     if (vent && target !== 'ready') {
@@ -145,7 +157,7 @@ function Action() {
     if (target === 'none') {
       return touch
         ? <Coach role={role} />
-        : <p className="hint"><kbd>WASD</kbd> walk · <kbd>Click</kbd> somebody to tag them · <kbd>Space</kbd> tag the marked one · <kbd>Q</kbd> switch</p>;
+        : <p className="hint"><kbd>WASD</kbd> walk · <kbd>Click</kbd> somebody to tag them · <kbd>Space</kbd> tag the marked one · <kbd>Q</kbd> switch{lift}</p>;
     }
     if (target === 'far') return <p className="prompt cold">Too far away</p>;
     if (target === 'walled') return <p className="prompt cold">There’s a wall in the way</p>;
@@ -170,7 +182,7 @@ function Action() {
   if (prompt) return <p className={`prompt ${prompt.onList || prompt.rescue ? 'hot' : ''}`}>{!touch && <kbd>E</kbd>} {prompt.label}{prompt.rescue ? <em>rescue</em> : prompt.onList && <em>on your list</em>}</p>;
   return touch
     ? <Coach role={role} />
-    : <p className="hint">{look} · <kbd>WASD</kbd> walk · <kbd>E</kbd> use things · <kbd>Space</kbd> goof off{free}</p>;
+    : <p className="hint">{look} · <kbd>WASD</kbd> walk · <kbd>E</kbd> use things{lift} · <kbd>Space</kbd> goof off{free}</p>;
 }
 
 /** Fires on touch-down. The click handler only serves assistive tech, which sends clicks without a pointer. */
@@ -209,6 +221,25 @@ function RunButton() {
   );
 }
 
+/** Winds up while it is held down, and lets fly when it is not. A tap sets them down gently. */
+function ThrowButton() {
+  return (
+    <button
+      className="act throw"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        buzz(10);
+        controls.grab(true);
+      }}
+      onPointerUp={() => controls.grab(false)}
+      onPointerCancel={() => controls.grab(false)}
+    >
+      Throw
+    </button>
+  );
+}
+
 function Pad() {
   const sprint = useApp((s) => s.room!.settings.sprint);
   const role = useApp((s) => s.role.role);
@@ -221,16 +252,22 @@ function Pad() {
   const urge = useUrge();
   const custody = useApp((s) => s.custody.state);
   const vent = useApp((s) => !!s.vent && !s.vent.wait && !s.vent.towing);
+  const hands = useApp((s) => s.hands);
   if (custody === 1) return null;
   const run = sprint && phase !== 'reveal' && <RunButton />;
   if (role === 'undercover') {
-    return <div className="pad"><div className="side">{run}{phase === 'playing' && <button className={`next goof ${rest > 0 ? 'resting' : 'ready'} ${soon ? 'soon' : ''}`} style={{ '--level': `${urge * 360}deg` } as CSSProperties} {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>}</div>{!custody && <button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>}</div>;
+    return <div className="pad"><div className="side">{run}{phase === 'playing' && <button className={`next goof ${rest > 0 ? 'resting' : 'ready'} ${soon ? 'soon' : ''}`} style={{ '--level': `${urge * 360}deg` } as CSSProperties} {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>}</div>{!custody && (hands.full ? <ThrowButton />
+      // Errands come first. With none about, the button picks up whoever is next to you.
+      : hands.can && !can && !busy ? <button className="act lift" {...press(() => controls.grab(true))}>Lift</button>
+      : <button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>)}</div>;
   }
   if (role === 'detective' && phase === 'playing') {
     return (
       <div className="pad">
-        <div className="side">{run}{vent ? <button className="next vent" {...press(() => controls.vent())}>Vent</button> : <button className="next" {...press(() => controls.next())}>Next</button>}</div>
-        <button className={`act tag ${target === 'ready' ? '' : 'idle'}`} {...press(() => controls.act())}>Tag</button>
+        <div className="side">{run}{vent ? <button className="next vent" {...press(() => controls.vent())}>Vent</button>
+          // Tapping somebody marks them as well, so this one can make room.
+          : hands.can ? <button className="next" {...press(() => controls.grab(true))}>Lift</button> : <button className="next" {...press(() => controls.next())}>Next</button>}</div>
+        {hands.full ? <ThrowButton /> : <button className={`act tag ${target === 'ready' ? '' : 'idle'}`} {...press(() => controls.act())}>Tag</button>}
       </div>
     );
   }

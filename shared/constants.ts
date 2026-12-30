@@ -41,6 +41,20 @@ export const GOOF_COOLDOWN = 15;
 /** Goofing off this close to the detective is worth more. */
 export const GOOF_CLOSE = 7;
 
+/** Picking people up: from this near, at this share of walking pace, for this many seconds at most, and then not again for this many. */
+export const LIFT_RANGE = 1.5;
+export const CARRY_PACE = 0.75;
+export const CARRY_SECONDS = 10;
+export const LIFT_COOLDOWN = 2.5;
+/** How far off the floor somebody being carried is. */
+export const CARRY_HEIGHT = 1.3;
+/** Metres per second, forwards and upwards, of the feeblest throw and of the best one. */
+export const THROW_SPEED: [number, number] = [3.5, 9.5];
+export const THROW_RISE: [number, number] = [2.2, 4.2];
+export const GRAVITY = 15;
+/** Seconds spent flat on the floor afterwards. */
+export const DOWN_SECONDS = 1.4;
+
 export const COUNTDOWN_SECONDS = 8;
 export const OBJECTIVES_PER_PLAYER = 4;
 
@@ -90,15 +104,17 @@ export interface Settings {
   sprint: boolean;
   /** Everybody gets a little map with the detectives on it. */
   minimap: boolean;
+  /** Everybody except NPCs can pick others up and throw them. */
+  throwing: boolean;
   /** The computer plays the detectives, so that everybody can hide. */
   computer: boolean;
 }
 export type NumberSetting = 'duration' | 'npcCount' | 'guesses' | 'giggles' | 'detectives' | 'camping';
-export type SwitchSetting = 'calm' | 'sprint' | 'minimap' | 'computer';
+export type SwitchSetting = 'calm' | 'sprint' | 'minimap' | 'throwing' | 'computer';
 export const DEFAULT_SETTINGS: Settings = {
-  map: 'square', duration: 180, npcCount: 50, guesses: 5, giggles: 45, detectives: 1, camping: 30, calm: true, sprint: true, minimap: true, computer: false,
+  map: 'square', duration: 180, npcCount: 50, guesses: 5, giggles: 45, detectives: 1, camping: 30, calm: true, sprint: true, minimap: true, throwing: true, computer: false,
 };
-export const SWITCHES: SwitchSetting[] = ['calm', 'sprint', 'minimap', 'computer'];
+export const SWITCHES: SwitchSetting[] = ['calm', 'sprint', 'minimap', 'throwing', 'computer'];
 export type SettingLimits = Record<NumberSetting, { min: number; max: number; step: number }>;
 export const SETTING_LIMITS: SettingLimits = {
   duration: { min: 60, max: 600, step: 30 },

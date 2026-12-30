@@ -128,6 +128,11 @@ class Sound {
     [740, 1130, 1690].forEach((f, i) => this.tone(f, i * 0.012, 0.34 - i * 0.07, 0.22 * near, 'square', 0.97));
     this.tone(120, 0.05, 0.25, 0.5 * near, 'triangle', 0.6);
   };
+  /** Up you go. */
+  lift = (near: number) => { this.tone(210, 0, 0.16, 0.3 * near, 'triangle', 1.7); this.hiss(0, 0.1, 0.2 * near, 900); };
+  /** A yelp that gets further away. */
+  toss = (near: number) => { this.hiss(0, 0.35, 0.4 * near, 1300, 0.7); this.tone(620, 0.02, 0.5, 0.3 * near, 'sine', 0.45); this.tone(930, 0.02, 0.45, 0.12 * near, 'triangle', 0.45); };
+  thud = (near: number) => { this.tone(110, 0, 0.22, 0.7 * near, 'triangle', 0.4); this.hiss(0, 0.14, 0.5 * near, 320, 0.8); };
   objective = () => [659, 831, 988].forEach((f, i) => this.tone(f, i * 0.07, 0.28, 0.32, 'sine'));
   wrong = () => { this.tone(233, 0, 0.3, 0.4, 'sawtooth', 0.8); this.tone(165, 0.2, 0.5, 0.4, 'sawtooth', 0.7); };
   caught = () => {

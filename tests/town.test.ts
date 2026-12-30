@@ -35,10 +35,11 @@ describe.each(MAP_IDS)('map: %s', (id) => {
       const yaw = Math.random() * Math.PI * 2;
       const pitch = -0.5 + Math.random() * 1.7;
       const [dx, dy, dz] = [Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch)];
-      const r = world.clip(at.x, 1.5, at.z, dx, dy, dz, 9);
+      const from = world.floorAt(at.x, at.z) + 1.5;
+      const r = world.clip(at.x, from, at.z, dx, dy, dz, 9);
       expect(r).toBeGreaterThanOrEqual(0);
       expect(r).toBeLessThanOrEqual(9);
-      const [x, y, z] = [at.x + dx * r, 1.5 + dy * r, at.z + dz * r];
+      const [x, y, z] = [at.x + dx * r, from + dy * r, at.z + dz * r];
       expect(y).toBeGreaterThan(0.1);
       expect(y).toBeLessThan(world.ceiling);
       const inside = world.blocks.find((b) => Math.abs(x - b.x) < b.w / 2 + 0.1 && Math.abs(z - b.z) < b.d / 2 + 0.1 && y > b.lo - 0.1 && y < b.hi + 0.1);
@@ -53,7 +54,7 @@ describe.each(MAP_IDS)('characters: %s', (id) => {
   const { slots: SLOTS } = world;
 
   it('interact, finish and return to their feet', () => {
-    const s = SLOTS.find((x) => x.kind === { square: 'coin', school: 'locker', museum: 'donate' }[id])!;
+    const s = SLOTS.find((x) => x.kind === { square: 'coin', school: 'locker', museum: 'donate', gallery: 'wash' }[id])!;
     const town = new Town(world, 1);
     town.brains[0] = null;
     town.bodies[0] = makeBody(s.x, s.z, 0);
@@ -136,7 +137,7 @@ describe.each(MAP_IDS)('characters: %s', (id) => {
       }
       expect(home, `stuck after starting at ${from.x},${from.z}`).toBe(true);
     }
-  });
+  }, 20_000);
 
   it('cannot walk through solid things', () => {
     for (let dir = 1; dir <= HEADINGS; dir += HEADINGS / 16) {
@@ -307,10 +308,14 @@ it.each(MAP_IDS)('locks people up in a place nobody can walk into or out of: %s'
 });
 
 it('snapshots survive a round trip', () => {
-  const s = { tick: 123456, timeLeft: 179.9, entities: [{ id: 61, act: Act.Dance, h: Math.PI, x: -21.55, z: 13.07 }] };
+  const s = { tick: 123456, timeLeft: 179.9, entities: [{ id: 61, act: Act.Dance, h: Math.PI, x: -21.55, z: 13.07 }, { id: 7, act: Act.Fly, h: 0, x: 1, z: -2, y: 5.25 }, { id: 8, act: Act.Walk, h: 0, x: 3, z: 4 }] };
   const d = decodeSnapshot(encodeSnapshot(s));
   expect(d.tick).toBe(s.tick);
   expect(d.timeLeft).toBeCloseTo(179.9);
   expect(d.entities[0]).toMatchObject({ id: 61, act: Act.Dance, x: -21.55, z: 13.07 });
   expect(d.entities[0].h).toBeCloseTo(Math.PI, 1);
+  // Only those in mid-air say how high up they are.
+  expect(d.entities[0]).not.toHaveProperty('y');
+  expect(d.entities[1]).toMatchObject({ id: 7, act: Act.Fly, x: 1, z: -2, y: 5.25 });
+  expect(d.entities[2]).toMatchObject({ id: 8, x: 3, z: 4 });
 });

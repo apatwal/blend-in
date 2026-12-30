@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { WALK_SPEED, VENT_SECONDS } from '../../shared/constants';
+import { CARRY_HEIGHT, DOWN_SECONDS, VENT_SECONDS, WALK_SPEED } from '../../shared/constants';
 import { Act } from '../../shared/map';
 import type { MapId } from '../../shared/maps';
+import type { World } from '../../shared/world';
 import type { EntityState } from '../../shared/snapshot';
 import { Kit } from './kit';
 
@@ -38,6 +39,35 @@ const GALLERY: Outfit[] = [
   { coat: '#4f9a78', trim: '#fff3d9', hat: '#7a3a4c', band: '#d98a3c', legs: '#5a4a3e', shoes: '#2b2320' },
   { coat: '#d9708a', trim: '#fff3e4', hat: '#3a5a86', band: '#f4cf6b', legs: '#454a66', shoes: '#fbf4e2' },
 ];
+
+/** Everybody at the Grand Gallery came straight from the office. */
+const OFFICE: Outfit[] = [
+  { coat: '#dfe1e8', trim: '#a3222c', hat: '#5b3622', band: '#f4f4f6', legs: '#2c3566', shoes: '#1f1c26' },
+  { coat: '#cfe0ea', trim: '#2f5f8c', hat: '#2f2622', band: '#eef6fa', legs: '#3a3a44', shoes: '#241f1f' },
+  { coat: '#f0e2c4', trim: '#2f7a5a', hat: '#a5572c', band: '#fbf3df', legs: '#5a4636', shoes: '#2b2320' },
+  { coat: '#e6d3dc', trim: '#6b3f8c', hat: '#6d6460', band: '#f7ecf1', legs: '#414a5e', shoes: '#26222c' },
+  { coat: '#d5e4cf', trim: '#d98a2a', hat: '#3f2a20', band: '#eef6ea', legs: '#38503f', shoes: '#22261f' },
+  { coat: '#e9e4da', trim: '#26262e', hat: '#c99a4a', band: '#faf7f0', legs: '#6b3038', shoes: '#241a1c' },
+];
+
+function clerk(o: Outfit): Look {
+  const torso = new Kit()
+    // Short-sleeved shirt over a good lunch, tie over that.
+    .ball(0.38, o.coat, 0, 0.14, 0.03, [1.02, 1, 0.96], 2).cyl(0.33, 0.22, 0.4, 10, o.coat, 0, 0.14, 0)
+    .cyl(0.34, 0.36, 0.14, 10, o.legs, 0, -0.17, 0.01).cyl(0.23, 0.2, 0.09, 10, o.band, 0, 0.5, 0)
+    .box(0.1, 0.09, 0.07, o.trim, 0, 0.44, 0.22).box(0.12, 0.2, 0.05, o.trim, 0, 0.26, 0.335, [-0.42, 0, 0]).box(0.15, 0.2, 0.05, o.trim, 0, 0.08, 0.395, [-0.08, 0, 0]);
+  const head = new Kit()
+    .ball(0.29, SKIN, 0, 0.22, 0, [1, 0.98, 0.96], 2)
+    .ball(0.075, '#e79c78', 0, 0.17, 0.28, [1, 0.85, 1], 1)
+    // Eyes that have seen the accounts.
+    .ball(0.092, '#fffdf8', -0.105, 0.28, 0.215, [1, 1.12, 0.75], 1).ball(0.092, '#fffdf8', 0.105, 0.28, 0.215, [1, 1.12, 0.75], 1)
+    .ball(0.046, '#4a2c1c', -0.095, 0.285, 0.275, [1, 1.1, 0.6], 1).ball(0.046, '#4a2c1c', 0.095, 0.285, 0.275, [1, 1.1, 0.6], 1)
+    .ball(0.06, SKIN, -0.29, 0.2, 0, [0.6, 1, 0.8], 1).ball(0.06, SKIN, 0.29, 0.2, 0, [0.6, 1, 0.8], 1)
+    .ball(0.3, o.hat, 0, 0.31, -0.06, [1.03, 0.92, 1], 2).ball(0.15, o.hat, -0.07, 0.49, 0.13, [1.5, 0.55, 0.9], 1);
+  const bare = new Kit()
+    .cyl(0.088, 0.115, 0.17, 7, o.coat, 0, -0.16, 0).cyl(0.075, 0.085, 0.26, 7, SKIN, 0, -0.4, 0).ball(0.092, SKIN, 0, -0.44, 0);
+  return { torso, head, arm: bare, leg: leg(o.legs, o.shoes) };
+}
 
 function visitor(o: Outfit): Look {
   const torso = new Kit()
@@ -145,8 +175,8 @@ const silly = () => new Kit()
   .box(0.16, 0.06, 0.24, '#ff5f7a', 0, 0.02, 0.36, [0.7, 0, 0]).ball(0.082, '#ff5f7a', 0, -0.03, 0.46, [1, 0.7, 1]).build();
 
 /** Joint angles and offsets that make up a pose. */
-const P = { lift: 0, lean: 1, roll: 2, twist: 3, nod: 4, look: 5, lx: 6, lz: 7, rx: 8, rz: 9, legL: 10, legR: 11 } as const;
-const JOINTS = 12;
+const P = { lift: 0, lean: 1, roll: 2, twist: 3, nod: 4, look: 5, lx: 6, lz: 7, rx: 8, rz: 9, legL: 10, legR: 11, tip: 12 } as const;
+const JOINTS = 13;
 
 interface Person {
   pose: Float32Array;
@@ -154,6 +184,8 @@ interface Person {
   since: number;
   stride: number;
   x: number;
+  /** Height of whatever they are standing on, or being held up by. */
+  y: number;
   z: number;
   h: number;
   seen: number;
@@ -294,6 +326,61 @@ function strike(p: Float32Array, act: Act, s: number, stride: number, beat: numb
       p[P.lx] = p[P.rx] = -2.9 * Math.min(1, under * 3);
       break;
     }
+    case Act.Haul:
+    case Act.Carry: {
+      const c = act === Act.Haul ? Math.sin(stride) : 0;
+      p[P.legL] = c * 0.6;
+      p[P.legR] = -c * 0.6;
+      p[P.lift] = act === Act.Haul ? Math.abs(Math.cos(stride)) * 0.05 : breath;
+      p[P.roll] = c * 0.09 + Math.sin(s * 5) * 0.03;
+      p[P.lx] = p[P.rx] = -2.95;
+      p[P.lz] = 0.25;
+      p[P.rz] = -0.25;
+      p[P.nod] = 0.14;
+      break;
+    }
+    case Act.Held:
+      // On their back, across somebody's hands, with everything dangling.
+      p[P.tip] = -Math.PI / 2;
+      p[P.lift] = -0.18 + Math.sin(s * 5) * 0.03;
+      p[P.lx] = -0.9 + Math.sin(s * 7 + beat) * 0.45;
+      p[P.rx] = -0.9 - Math.sin(s * 7 + beat) * 0.45;
+      p[P.lz] = 1.2;
+      p[P.rz] = -1.2;
+      p[P.legL] = 0.35 + Math.sin(s * 8) * 0.4;
+      p[P.legR] = 0.35 - Math.sin(s * 8) * 0.4;
+      p[P.nod] = -0.35;
+      p[P.look] = Math.sin(s * 3) * 0.5;
+      break;
+    case Act.Fly:
+      p[P.tip] = -Math.PI / 2 - s * 9;
+      p[P.lx] = Math.sin(s * 22) * 1.4 - 1.6;
+      p[P.rx] = -Math.sin(s * 22) * 1.4 - 1.6;
+      p[P.lz] = 1;
+      p[P.rz] = -1;
+      p[P.legL] = Math.sin(s * 19) * 0.9;
+      p[P.legR] = -Math.sin(s * 19) * 0.9;
+      break;
+    case Act.Down: {
+      // Flat out, then up again bit by bit.
+      const up = Math.max(0, Math.min(1, (s - DOWN_SECONDS + 0.55) / 0.5));
+      p[P.tip] = (-Math.PI / 2) * (1 - up);
+      p[P.lift] = -0.27 * (1 - up);
+      p[P.lz] = 1.35 * (1 - up) + 0.12;
+      p[P.rz] = -1.35 * (1 - up) - 0.12;
+      p[P.legL] = 0.12 * (1 - up);
+      p[P.legR] = -0.12 * (1 - up);
+      p[P.look] = Math.sin(s * 9) * 0.35 * (1 - up);
+      break;
+    }
+    case Act.Stand:
+      p[P.lean] = -0.04;
+      p[P.nod] = 0.12 + Math.sin(s * 0.9 + beat) * 0.06;
+      p[P.look] = Math.sin(s * 0.7 + beat) > 0.6 ? 0.5 : 0;
+      p[P.lx] = p[P.rx] = -0.62;
+      p[P.lz] = -0.3;
+      p[P.rz] = 0.3;
+      break;
     case Act.Cheer:
       p[P.lift] = Math.abs(Math.sin(s * 5 + beat)) * 0.07;
       p[P.lx] = p[P.rx] = -2.6;
@@ -361,9 +448,10 @@ export class People {
   setOutfit(n: number, map: MapId) {
     if (`${map}${n}` === this.outfit) return;
     this.outfit = `${map}${n}`;
-    const look = this.isDetective ? (map === 'museum' ? guard() : detective())
+    const look = this.isDetective ? (map === 'museum' || map === 'gallery' ? guard() : detective())
       : map === 'school' ? student(HOODIES[n % HOODIES.length])
       : map === 'museum' ? visitor(GALLERY[n % GALLERY.length])
+      : map === 'gallery' ? clerk(OFFICE[n % OFFICE.length])
       : townsfolk(OUTFITS[n % OUTFITS.length]);
     const a = look.arm.build();
     const l = look.leg.build();
@@ -385,7 +473,7 @@ export class People {
   }
 
   /** With `through`, everybody also shows behind walls. */
-  draw(list: EntityState[], now: number, dt: number, through = false) {
+  draw(world: World, list: EntityState[], now: number, dt: number, through = false) {
     this.frame++;
     const ease = 1 - Math.exp(-dt * 13);
     const turnEase = 1 - Math.exp(-dt * 12);
@@ -396,7 +484,7 @@ export class People {
       const e = list[i];
       let p = this.persons.get(e.id);
       if (!p) {
-        p = { pose: new Float32Array(JOINTS), act: e.act, since: now, stride: 0, x: e.x, z: e.z, h: e.h, seen: 0, beat: (e.id * 2.399) % 6.28 };
+        p = { pose: new Float32Array(JOINTS), act: e.act, since: now, stride: 0, x: e.x, y: e.y ?? world.floorAt(e.x, e.z), z: e.z, h: e.h, seen: 0, beat: (e.id * 2.399) % 6.28 };
         this.persons.set(e.id, p);
       }
       if (p.act !== e.act) {
@@ -404,7 +492,7 @@ export class People {
         p.since = now;
       }
       const moved = Math.hypot(e.x - p.x, e.z - p.z);
-      if (e.act === Act.Walk || e.act === Act.Run) {
+      if (e.act === Act.Walk || e.act === Act.Run || e.act === Act.Haul) {
         const before = Math.floor(p.stride / Math.PI);
         p.stride += Math.min(moved, WALK_SPEED * 2 * dt) * 4.4;
         if (Math.floor(p.stride / Math.PI) !== before) this.onStep(e.id);
@@ -413,10 +501,15 @@ export class People {
       const follow = moved > 0.3 && moved < 1.6 ? 1 - Math.exp(-dt * 14) : 1;
       p.x += (e.x - p.x) * follow;
       p.z += (e.z - p.z) * follow;
+      const y = e.y ?? world.floorAt(p.x, p.z) + (e.act === Act.Held ? CARRY_HEIGHT : 0);
+      // Being picked up takes a moment. Falling keeps its own time.
+      p.y += (y - p.y) * (e.act === Act.Fly || Math.abs(y - p.y) < 0.25 ? 1 : 1 - Math.exp(-dt * 16));
       p.h += Math.atan2(Math.sin(e.h - p.h), Math.cos(e.h - p.h)) * turnEase;
       p.seen = this.frame;
       strike(this.target, e.act, now - p.since, p.stride, p.beat);
       if (e.act !== Act.Goof) p.pose[P.twist] = Math.atan2(Math.sin(p.pose[P.twist]), Math.cos(p.pose[P.twist]));
+      // Whatever number of somersaults that was, the shortest way up again will do.
+      if (e.act !== Act.Fly) p.pose[P.tip] = Math.atan2(Math.sin(p.pose[P.tip]), Math.cos(p.pose[P.tip]));
       for (let j = 0; j < JOINTS; j++) p.pose[j] += (this.target[j] - p.pose[j]) * ease;
       this.place(i, p);
       if (e.act === Act.Goof) this.parts.face.setMatrixAt(faces++, HEAD);
@@ -436,7 +529,7 @@ export class People {
   private place(i: number, p: Person) {
     const q = p.pose;
     const m = this.parts;
-    joint(ROOT, null, p.x, HIP + q[P.lift], p.z, 0, Math.PI / 2 - p.h, 0);
+    joint(ROOT, null, p.x, p.y + HIP + q[P.lift], p.z, q[P.tip], Math.PI / 2 - p.h, 0);
     joint(TORSO, ROOT, 0, 0, 0, q[P.lean], q[P.twist], q[P.roll]);
     m.torso.setMatrixAt(i, TORSO);
     joint(HEAD, TORSO, 0, 0.6, 0, q[P.nod], q[P.look], 0);

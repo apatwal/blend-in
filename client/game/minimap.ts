@@ -107,6 +107,17 @@ export class Minimap {
     const s = world.half;
     g.fillStyle = 'rgba(247, 236, 212, .3)';
     g.fillRect(-s, -s, s * 2, s * 2);
+    // Upstairs is lighter, and stairs are striped.
+    for (const f of world.floors) {
+      const [x, z] = [f.x - f.w / 2, f.z - f.d / 2];
+      g.clearRect(x, z, f.w, f.d);
+      g.fillStyle = 'rgba(247, 236, 212, .44)';
+      g.fillRect(x, z, f.w, f.d);
+      if (f.from === f.to) continue;
+      g.fillStyle = 'rgba(43, 26, 38, .4)';
+      const n = Math.round(f.along === 'x' ? f.w : f.d);
+      for (let i = 0; i < n; i++) g.fillRect(...(f.along === 'x' ? [x + (i / n) * f.w, z, f.w / n / 2, f.d] as const : [x, z + (i / n) * f.d, f.w, f.d / n / 2] as const));
+    }
     g.fillStyle = 'rgba(247, 236, 212, .6)';
     for (const o of world.colliders) {
       if ('r' in o) {

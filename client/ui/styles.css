@@ -303,6 +303,8 @@ summary { cursor: pointer; width: max-content; }
 .pad button { pointer-events: auto; border-radius: 50%; font-weight: 800; touch-action: none; }
 .pad .act { width: 104px; height: 104px; font: 400 25px/1 var(--display); background: var(--marigold); color: var(--ink); box-shadow: inset 0 -5px 0 rgb(120 60 0 / .3), 0 8px 20px rgb(35 15 40 / .35); }
 .pad .tag { background: var(--tomato); }
+.pad .lift, .pad .throw { background: var(--mint); }
+kbd.on { background: var(--marigold); }
 .pad .idle { background: rgb(40 24 52 / .6); color: rgb(247 236 212 / .75); box-shadow: inset 0 0 0 2.5px rgb(247 236 212 / .4); }
 .pad .side { display: grid; gap: 10px; }
 .pad .run { width: 66px; height: 66px; font-size: 16px; color: var(--ink); background: radial-gradient(closest-side, var(--cream) 78%, transparent 79%), conic-gradient(var(--mint) var(--level), rgb(40 24 52 / .75) 0); }

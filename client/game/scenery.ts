@@ -42,7 +42,7 @@ export abstract class Scenery {
   private dusk = -1;
   protected readonly plain = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
 
-  constructor(private readonly scene: THREE.Scene, protected readonly world: World, lamps: [number, number][], private readonly mood: Mood) {
+  constructor(private readonly scene: THREE.Scene, protected readonly world: World, lamps: [x: number, z: number, y?: number][], private readonly mood: Mood) {
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0006;
@@ -59,15 +59,15 @@ export abstract class Scenery {
     );
     sky.renderOrder = -1;
     this.group.add(sky, this.sun, this.sun.target, this.hemi, this.roof);
-    for (const [x, z] of lamps) {
+    for (const [x, z, y = 3.4] of lamps) {
       const l = new THREE.PointLight('#ffb866', 0, 15, 1.4);
-      l.position.set(x, 3.4, z);
+      l.position.set(x, y, z);
       this.lamps.push(l);
       this.group.add(l);
     }
     const grates = new Kit();
     for (const v of world.vents) {
-      grates.origin(v.x, 0, v.z).box(1.3, 0.05, 1.3, '#59616b').box(1.06, 0.056, 1.06, '#17141d');
+      grates.origin(v.x, world.floorAt(v.x, v.z), v.z).box(1.3, 0.05, 1.3, '#59616b').box(1.06, 0.056, 1.06, '#17141d');
       for (let i = -2; i <= 2; i++) grates.box(1.06, 0.075, 0.07, '#8b95a1', 0, 0, i * 0.2);
       for (const x of [-0.58, 0.58]) for (const z of [-0.58, 0.58]) grates.cyl(0.035, 0.03, 0.065, 6, '#c9d0d8', x, 0, z);
     }
