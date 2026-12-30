@@ -40,6 +40,17 @@ describe('a round over the network', () => {
     expect(Object.keys(det.room.round!).sort()).toEqual(['cleared', 'computers', 'detectives', 'guessesLeft', 'map', 'number', 'outfit', 'practice', 'prisoners', 'undercoverLeft']);
   });
 
+  it('publishes each detective’s share of the scaled allowance', async () => {
+    const [host, ...guests] = await lobby(['A', 'B', 'C']);
+    host.sock.emit('settings', { detectives: 2, guesses: 5 });
+    await until(() => host.room.settings.detectives === 2, 'two detectives selected');
+    expect(await host.start()).toEqual({ ok: true });
+    for (const player of [host, ...guests]) {
+      await until(() => player.room.round, 'personal guesses published');
+      expect(player.room.round).toMatchObject({ guessesLeft: 9, detectives: [{ guessLimit: 5, guessesLeft: 5 }, { guessLimit: 4, guessesLeft: 4 }] });
+    }
+  });
+
   it('plays to a detective win, then replays with a new detective and running scores', async () => {
     const { list, det, under } = await playing(['A', 'B', 'C']);
     expect(await under[0].sock.emitWithAck('tag', under[1].role.entity!)).toMatchObject({ ok: false });

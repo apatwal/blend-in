@@ -54,7 +54,7 @@ describe('throwing people', () => {
     const s = stage();
     s.press('a', 0, Press.Grab);
     expect(s.a.carrying).toBe(s.npc);
-    expect(s.r.self('a')![21]).toBe(s.npc);
+    expect(s.r.self('a')![22]).toBe(s.npc);
     expect(s.acts().get(s.entity('a'))!.act).toBe(Act.Carry);
     expect(s.acts().get(s.npc)).toMatchObject({ act: Act.Held, x: 0, z: 11 });
     const from = s.a.x;
@@ -70,9 +70,9 @@ describe('throwing people', () => {
     // Arms need a rest.
     s.press('a', 0, Press.Grab);
     expect(s.a.carrying).toBe(-1);
-    expect(s.r.self('a')![21]).toBe(-2);
+    expect(s.r.self('a')![22]).toBe(-2);
     s.wait(LIFT_COOLDOWN);
-    expect(s.r.self('a')![21]).toBe(-1);
+    expect(s.r.self('a')![22]).toBe(-1);
     s.press('a', 0, Press.Grab);
     expect(s.a.carrying).toBe(s.npc);
   });

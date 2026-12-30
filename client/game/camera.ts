@@ -25,9 +25,9 @@ export class Rig {
   private reach = 4.6;
   private lastLength = 4.6;
 
-  look(right: number, down: number) {
+  look(right: number, down: number, maxPitch = STEEPEST) {
     this.yaw = Math.atan2(Math.sin(this.yaw + right), Math.cos(this.yaw + right));
-    this.pitch = Math.max(LOWEST, Math.min(STEEPEST, this.pitch + down));
+    this.pitch = Math.max(LOWEST, Math.min(maxPitch, this.pitch + down));
   }
 
   zoomBy(factor: number) {
@@ -46,17 +46,17 @@ export class Rig {
   }
 
   /** Follows somebody through the world. */
-  follow(camera: THREE.PerspectiveCamera, world: World, x: number, floor: number, z: number, dt: number) {
+  follow(camera: THREE.PerspectiveCamera, world: World, x: number, floor: number, z: number, dt: number, length = this.length) {
     const cos = Math.cos(this.pitch);
     const [dx, dy, dz] = [-Math.cos(this.yaw) * cos, Math.sin(this.pitch), -Math.sin(this.yaw) * cos];
-    const y = floor + EYE + (PIVOT - EYE) * Math.min(1, this.length / NEAREST);
-    if (this.length) {
+    const y = floor + EYE + (PIVOT - EYE) * Math.min(1, length / NEAREST);
+    if (length) {
       const [rx, rz] = [-Math.sin(this.yaw), Math.cos(this.yaw)];
       const lean = world.clip(x, y, z, rx, 0, rz, SHOULDER);
       x += rx * lean;
       z += rz * lean;
     }
-    const room = this.length ? world.clip(x, y, z, dx, dy, dz, this.length) : 0;
+    const room = length ? world.clip(x, y, z, dx, dy, dz, length) : 0;
     // Jumps in front of a wall at once, but takes its time coming back out.
     this.reach = room < this.reach ? room : this.reach + (room - this.reach) * (1 - Math.exp(-dt * 7));
     this.aim(camera, x, y, z, this.reach);

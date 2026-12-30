@@ -81,7 +81,7 @@ export class Live {
     this.slip = self?.[14] ?? 0;
     this.camp = self?.[17] ?? -1;
     this.respawn = self?.[19] ?? 0;
-    this.hands = self?.[21] ?? -1;
+    this.hands = self?.[22] ?? -1;
     this.aloft = self?.[4] === Stage.Held || self?.[4] === Stage.Fly;
     // Somebody being led away, or carried, has no say in it, so there is nothing to predict.
     if (!self || this.custody === 1 || this.respawn > 0 || this.aloft) {

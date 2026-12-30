@@ -1,10 +1,11 @@
 import { useEffect, useRef, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { detectiveGuessBudget } from '../../shared/constants';
 import { kindInfo } from '../../shared/map';
 import { WORLDS } from '../../shared/maps';
 import type { Role } from '../../shared/protocol';
 import { buzz, controls } from '../game/controls';
 import { joinNames } from '../net';
-import { useApp, type Lesson } from '../store';
+import { ownDetective, useApp, type Lesson } from '../store';
 import { clock } from './Lobby';
 
 const useJail = () => WORLDS[useApp((s) => s.room!.round!.map)].jail;
@@ -29,7 +30,7 @@ function Roster() {
 }
 
 /** How far the giggles have built up, 0..1. */
-const useUrge = () => useApp((s) => (s.room!.settings.giggles && s.room!.phase === 'playing' ? Math.max(0, Math.min(1, 1 - s.giggle.left / (s.room!.settings.giggles * 1.1))) : 0));
+const useUrge = () => useApp((s) => (s.room!.settings.giggles && s.room!.phase === 'playing' && s.giggle.left >= 0 ? Math.max(0, Math.min(1, 1 - s.giggle.left / (s.room!.settings.giggles * 1.1))) : 0));
 
 /** How long until it comes out by itself. */
 function Giggles() {
@@ -37,7 +38,7 @@ function Giggles() {
   const every = useApp((s) => s.room!.settings.giggles);
   const playing = useApp((s) => s.room!.phase === 'playing');
   const full = useUrge();
-  if (!every) return null;
+  if (!every || (playing && left < 0)) return null;
   return (
     <div className={`giggles ${playing && left <= 10 ? 'soon' : ''}`}>
       <span>{!playing || left > 10 ? (rest > 0 ? 'Giggles: under control' : 'Giggles') : `You’ll crack up in ${left}s!`}</span>
@@ -97,7 +98,11 @@ function Case() {
   const camp = useApp((s) => s.camp);
   const jail = useJail();
   const inside = round.prisoners.filter((p) => p.jailed).length;
-  const total = useApp((s) => s.room!.settings.guesses);
+  const base = useApp((s) => s.room!.settings.guesses);
+  const mine = useApp(ownDetective);
+  const total = mine?.guessLimit ?? detectiveGuessBudget(base, round.detectives.length);
+  const left = mine?.guessesLeft ?? round.guessesLeft;
+  const individual = mine && round.detectives.length > 1;
   return (
     <div className="card">
       <h2>The case</h2>
@@ -105,10 +110,13 @@ function Case() {
       {inside > 0 && <p className="held">{inside} in {jail.name}</p>}
       {slip > 0 && <p className="held soon">Slipping away in {slip}s</p>}
       {camp >= 0 && camp <= 20 && <p className="held soon">Move along, or {jail.keeper} lets everyone out in {camp}s</p>}
-      <div className="pips" role="img" aria-label={`${round.guessesLeft} of ${total} wrong guesses left`}>
-        {Array.from({ length: total }, (_, i) => <i key={i} className={i < round.guessesLeft ? '' : 'spent'} />)}
+      <div className="pips" role="img" aria-label={`${left} of ${total} wrong guesses left${individual ? ' for you' : ''}`}>
+        {Array.from({ length: total }, (_, i) => <i key={i} className={i < left ? '' : 'spent'} />)}
       </div>
-      <p>{round.guessesLeft === 1 ? 'One more mistake and it’s over.' : `${round.guessesLeft} wrong guesses left`}</p>
+      {individual ? <>
+        <p className="guess-count">{left} {left === 1 ? 'guess' : 'guesses'} left for you</p>
+        <p className="guess-count">{round.guessesLeft} left across the team</p>
+      </> : <p className="guess-count">{left === 1 ? 'One more mistake and it’s over.' : `${left} wrong guesses left`}</p>}
     </div>
   );
 }
@@ -138,6 +146,7 @@ function Action() {
   const hands = useApp((s) => s.hands);
   const throwing = useApp((s) => s.room!.settings.throwing);
   const lift = throwing && <> · <kbd className={hands.can ? 'on' : undefined}>F</kbd> pick {hands.can ? 'them' : 'people'} up</>;
+  const outOfGuesses = useApp((s) => ownDetective(s)?.guessesLeft === 0);
   const look = looking ? <><kbd>Mouse</kbd> look</> : <><kbd>Click</kbd> to look around</>;
   const free = looking && <> · <kbd>Esc</kbd> free the cursor</>;
   if (hands.aloft) return <p className="prompt cold">Somebody’s got you!</p>;
@@ -151,9 +160,10 @@ function Action() {
   }
   if (role === 'detective') {
     const crawl = vent && !vent.wait && !vent.towing && <>{!touch && <kbd>E</kbd>} Vent to {vent.to}</>;
-    if (vent && target !== 'ready') {
+    if (vent && (target !== 'ready' || outOfGuesses)) {
       return <p className={`prompt ${crawl ? 'hot' : 'cold'}`}>{crawl || (vent.towing ? 'No room in the vent for two' : `Vent again in ${vent.wait}s`)}</p>;
     }
+    if (outOfGuesses) return <p className="prompt cold">You’re out of guesses</p>;
     if (target === 'none') {
       return touch
         ? <Coach role={role} />
@@ -180,6 +190,7 @@ function Action() {
   if (custody.state === 1) return <p className="prompt cold">You’ll slip free in {custody.slip}s</p>;
   if (custody.state === 2) return <p className="hint">{touch ? 'Drag to pace up and down' : <><kbd>WASD</kbd> pace up and down · <kbd>Space</kbd> pull a face</>}</p>;
   if (prompt) return <p className={`prompt ${prompt.onList || prompt.rescue ? 'hot' : ''}`}>{!touch && <kbd>E</kbd>} {prompt.label}{prompt.rescue ? <em>rescue</em> : prompt.onList && <em>on your list</em>}</p>;
+  if (role === 'assassin') return touch ? null : <p className="hint">{look} · <kbd>WASD</kbd> walk · <kbd>E</kbd> interact · <kbd>G</kbd> goof · <kbd>Click</kbd> or <kbd>Space</kbd> shoot</p>;
   return touch
     ? <Coach role={role} />
     : <p className="hint">{look} · <kbd>WASD</kbd> walk · <kbd>E</kbd> use things{lift} · <kbd>Space</kbd> goof off{free}</p>;
@@ -240,6 +251,14 @@ function ThrowButton() {
   );
 }
 
+/** The ring around it is how far the giggles have got. */
+function GoofButton() {
+  const rest = useApp((s) => s.giggle.rest);
+  const soon = useApp((s) => s.giggle.left >= 0 && s.giggle.left <= 10);
+  const urge = useUrge();
+  return <button className={`next goof ${rest > 0 ? 'resting' : 'ready'} ${soon ? 'soon' : ''}`} style={{ '--level': `${urge * 360}deg` } as CSSProperties} aria-label="Goof" {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>;
+}
+
 function Pad() {
   const sprint = useApp((s) => s.room!.settings.sprint);
   const role = useApp((s) => s.role.role);
@@ -247,16 +266,14 @@ function Pad() {
   const can = useApp((s) => !!s.prompt);
   const busy = useApp((s) => !!s.progress);
   const target = useApp((s) => s.target);
-  const rest = useApp((s) => s.giggle.rest);
-  const soon = useApp((s) => s.giggle.left >= 0 && s.giggle.left <= 10);
-  const urge = useUrge();
   const custody = useApp((s) => s.custody.state);
   const vent = useApp((s) => !!s.vent && !s.vent.wait && !s.vent.towing);
   const hands = useApp((s) => s.hands);
+  const outOfGuesses = useApp((s) => ownDetective(s)?.guessesLeft === 0);
   if (custody === 1) return null;
   const run = sprint && phase !== 'reveal' && <RunButton />;
   if (role === 'undercover') {
-    return <div className="pad"><div className="side">{run}{phase === 'playing' && <button className={`next goof ${rest > 0 ? 'resting' : 'ready'} ${soon ? 'soon' : ''}`} style={{ '--level': `${urge * 360}deg` } as CSSProperties} {...press(() => controls.goof())}>{rest > 0 ? rest : 'Goof'}</button>}</div>{!custody && (hands.full ? <ThrowButton />
+    return <div className="pad"><div className="side">{run}{phase === 'playing' && <GoofButton />}</div>{!custody && (hands.full ? <ThrowButton />
       // Errands come first. With none about, the button picks up whoever is next to you.
       : hands.can && !can && !busy ? <button className="act lift" {...press(() => controls.grab(true))}>Lift</button>
       : <button className={`act ${can || busy ? '' : 'idle'}`} {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>)}</div>;
@@ -266,8 +283,9 @@ function Pad() {
       <div className="pad">
         <div className="side">{run}{vent ? <button className="next vent" {...press(() => controls.vent())}>Vent</button>
           // Tapping somebody marks them as well, so this one can make room.
-          : hands.can ? <button className="next" {...press(() => controls.grab(true))}>Lift</button> : <button className="next" {...press(() => controls.next())}>Next</button>}</div>
-        {hands.full ? <ThrowButton /> : <button className={`act tag ${target === 'ready' ? '' : 'idle'}`} {...press(() => controls.act())}>Tag</button>}
+          : hands.can ? <button className="next" {...press(() => controls.grab(true))}>Lift</button>
+          : !outOfGuesses && <button className="next" {...press(() => controls.next())}>Next</button>}</div>
+        {hands.full ? <ThrowButton /> : <button className={`act tag ${target === 'ready' && !outOfGuesses ? '' : 'idle'}`} disabled={outOfGuesses} {...press(() => controls.act())}>Tag</button>}
       </div>
     );
   }
@@ -278,23 +296,32 @@ function AssassinHud() {
   const touch = useApp((s) => s.touch);
   const time = useApp((s) => s.timeLeft);
   const score = useApp((s) => s.roundScore);
+  const shotWait = useApp((s) => s.shotWait);
   const respawn = useApp((s) => s.respawn);
   const sprint = useApp((s) => s.room!.settings.sprint);
-  const looking = useApp((s) => s.looking);
+  const canInteract = useApp((s) => !!s.prompt || !!s.progress);
+  const busy = useApp((s) => !!s.progress);
   const active = useApp((s) => s.role.role === 'assassin');
   useEffect(() => () => { controls.run = false; }, []);
   return (
-    <div className={`hud ${touch ? 'touch' : ''}`}>
+    <div className={`hud assassin-hud ${touch ? 'touch' : ''}`}>
       <div className={`timer ${time <= 15 ? 'late' : ''}`} role="timer">
         <small>Assassin</small>
         <b>{clock(time)}</b>
         <small>{score} pts</small>
       </div>
       {respawn > 0 ? <div className="assassin-respawn" role="status"><h2>Eliminated</h2><p>Respawning in {respawn}s</p></div> : active && <>
-        <div className="crosshair" aria-hidden />
-        {!touch && <div className="action"><p className="hint">{looking ? <><kbd>WASD</kbd> walk · <kbd>Mouse</kbd> aim · <kbd>Click</kbd> or <kbd>Space</kbd> shoot</> : <><kbd>Click</kbd> to look around</>}</p></div>}
+        <div className={`crosshair${shotWait ? ' cooling' : ''}`} aria-hidden />
+        <div className="left"><Errands /></div>
+        <div className="action"><Action /></div>
         {!touch && sprint && <Stamina />}
-        {touch && <div className="pad"><div className="side">{sprint && <RunButton />}</div><button className="act tag" {...press(() => controls.act())}>Shoot</button></div>}
+        {touch && <div className="pad assassin-pad">
+          <div className="side">{sprint && <RunButton />}<GoofButton /></div>
+          <div className="side">
+            {canInteract && <button className="next" {...press(() => controls.act())}>{busy ? 'Stop' : 'Do it'}</button>}
+            <button className={`act tag${shotWait ? ' idle' : ''}`} disabled={shotWait > 0} aria-label="Shoot" {...press(() => controls.shoot())}>{shotWait ? `${shotWait}s` : 'Shoot'}</button>
+          </div>
+        </div>}
       </>}
     </div>
   );

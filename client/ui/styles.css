@@ -154,6 +154,7 @@ kbd {
 .timer.late b { color: var(--tomato); animation: throb 1s infinite; display: inline-block; }
 
 .crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 16px; height: 16px; filter: drop-shadow(0 0 2px #24182c); }
+.crosshair.cooling { opacity: .45; }
 .crosshair::before, .crosshair::after { content: ''; position: absolute; background: var(--cream); border-radius: 2px; }
 .crosshair::before { width: 16px; height: 2px; left: 0; top: 7px; }
 .crosshair::after { width: 2px; height: 16px; left: 7px; top: 0; }
@@ -307,6 +308,7 @@ summary { cursor: pointer; width: max-content; }
 kbd.on { background: var(--marigold); }
 .pad .idle { background: rgb(40 24 52 / .6); color: rgb(247 236 212 / .75); box-shadow: inset 0 0 0 2.5px rgb(247 236 212 / .4); }
 .pad .side { display: grid; gap: 10px; }
+.assassin-pad .side { justify-items: end; }
 .pad .run { width: 66px; height: 66px; font-size: 16px; color: var(--ink); background: radial-gradient(closest-side, var(--cream) 78%, transparent 79%), conic-gradient(var(--mint) var(--level), rgb(40 24 52 / .75) 0); }
 .pad .run.winded { color: rgb(43 26 38 / .5); background: radial-gradient(closest-side, var(--cream-dim) 78%, transparent 79%), conic-gradient(var(--tomato) var(--level), rgb(40 24 52 / .75) 0); }
 .pad .next { width: 66px; height: 66px; font-size: 15px; background: rgb(40 24 52 / .72); box-shadow: inset 0 0 0 2px rgb(247 236 212 / .5); }
@@ -373,7 +375,7 @@ kbd.on { background: var(--marigold); }
   .hud .left { width: auto; max-width: min(220px, calc(100vw - var(--l) - var(--r) - 100px)); }
   .card { padding: 12px 15px; gap: 6px; border-radius: 13px; }
   .card h2 { font-size: 16px; }
-  .card p:last-child:not(.held) { display: none; }
+  .card p:last-child:not(.held, .guess-count) { display: none; }
   .fate { font-size: 13px; }
   .card .held { font-size: 13px; }
   .card .count { font-size: 14px; }
@@ -400,6 +402,9 @@ kbd.on { background: var(--marigold); }
   .hud .timer { left: var(--l); transform: none; text-align: left; }
   .hud .left { top: calc(var(--t) + 72px); }
   .action, .hud.touch .action { bottom: calc(var(--b) + 176px); text-align: center; }
+  /* The score takes up another line, and there is one more button on the right. */
+  .assassin-hud .left { top: calc(var(--t) + 90px); }
+  .assassin-hud.touch .action { bottom: calc(var(--b) + 208px); }
   .briefing, .hud.touch .briefing { bottom: calc(var(--b) + 226px); width: calc(100vw - 32px); }
   .toasts { top: 42%; width: 92vw; }
   main:has(.reveal) ~ .toasts { top: calc(var(--t) + 52px); }

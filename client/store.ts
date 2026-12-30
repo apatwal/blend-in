@@ -22,6 +22,7 @@ export interface AppState {
   timeLeft: number;
   respawn: number;
   roundScore: number;
+  shotWait: number;
   /** What E would do right now. */
   prompt: { label: string; onList: boolean; rescue: boolean } | null;
   /** 0..1 while the player's own character is busy with something. */
@@ -57,12 +58,13 @@ export const NO_ROLE: PrivateRole = { role: 'spectator', entity: null, objective
 
 let state: AppState = {
   link: 'connecting', resuming: false, seat: null, room: null, role: NO_ROLE, reveal: null, toasts: [], message: '',
-  timeLeft: 0, respawn: 0, roundScore: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, hands: { can: false, full: false, aloft: false, force: 0 }, stamina: { level: 1, winded: false }, camp: -1, vent: null, target: 'none', muted: false, looking: false, touch: false, spotlight: null,
+  timeLeft: 0, respawn: 0, roundScore: 0, shotWait: 0, prompt: null, progress: null, giggle: { left: -1, rest: 0 }, custody: { state: 0, slip: 0 }, hands: { can: false, full: false, aloft: false, force: 0 }, stamina: { level: 1, winded: false }, camp: -1, vent: null, target: 'none', muted: false, looking: false, touch: false, spotlight: null,
   learned: new Set((localStorage.getItem(LEARNED_KEY) ?? '').split(' ') as Lesson[]),
 };
 const listeners = new Set<() => void>();
 
 export const getState = () => state;
+export const ownDetective = (s: AppState) => s.room?.round?.detectives.find((d) => d.id === s.seat?.playerId);
 export function setState(patch: Partial<AppState>) {
   state = { ...state, ...patch };
   for (const l of listeners) l();

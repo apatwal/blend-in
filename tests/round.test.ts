@@ -15,10 +15,10 @@ const make = (ids = ['a', 'b', 'c'], extra = {}) => {
   return r;
 };
 /** Puts the detective next to a character and accuses it, the way a client would after walking up. */
-const accuse = (r: Round, entity: number) => {
+const accuse = (r: Round, entity: number, who = 'det') => {
   const target = r.town.bodies[entity];
-  Object.assign(r.town.bodies[r.detectives[0].entity], { x: target.x, z: target.z });
-  const result = r.tag('det', entity);
+  Object.assign(r.town.bodies[r.parts.get(who)!.entity], { x: target.x, z: target.z });
+  const result = r.tag(who, entity);
   for (let i = 0; i <= TAG_COOLDOWN * TICK_RATE; i++) r.step();
   return result;
 };
@@ -554,7 +554,31 @@ describe('round', () => {
       expect(after(false, 20)).toBeCloseTo(0, 0);
     });
 
-    it('detectives: several hunt together, share the guesses, and only the last to leave ends it', () => {
+    it.each([
+      { base: 5, shares: [5, 4] },
+      { base: 5, shares: [3, 3, 3] },
+      { base: 5, shares: [3, 2, 2, 2] },
+      { base: 1, shares: [1, 1, 0, 0] },
+    ])('detectives: splits $base base guesses into $shares', ({ base, shares }) => {
+      const ids = shares.map((_, i) => `det-${i}`);
+      const r = new Round(1, { ...settings, guesses: base }, ids, ['a'], 1);
+      expect(r.publicState().detectives.map((d) => d.guessesLeft)).toEqual(shares);
+      expect(r.guessesLeft).toBe(shares.reduce((sum, share) => sum + share, 0));
+    });
+
+    it('detectives: running out of a personal share blocks tags until the whole team is out', () => {
+      const r = new Round(1, { ...settings, guesses: 5 }, ['det', 'dot'], ['a'], 1);
+      while (r.phase === 'countdown') r.step();
+      for (let i = 0; i < 4; i++) expect(accuse(r, npc(r, i), 'dot')).toMatchObject({ hit: false });
+      expect(r.publicState().detectives.map((d) => d.guessesLeft)).toEqual([5, 0]);
+      expect(r.guessesLeft).toBe(5);
+      expect(r.result).toBeNull();
+      expect(accuse(r, entityOf(r, 'a'), 'dot')).toEqual({ error: 'You’re out of guesses.' });
+      for (let i = 4; i < 9; i++) expect(accuse(r, npc(r, i))).toMatchObject({ hit: false });
+      expect(r.result).toEqual({ outcome: 'undercover', reason: 'no-guesses' });
+    });
+
+    it('detectives: the others inherit spare guesses, and only the last to leave cancels it', () => {
       const r = new Round(1, { ...settings, detectives: 2 }, ['det', 'dot'], ['a', 'b', 'c'], 1);
       while (r.phase === 'countdown') r.step();
       const go = (who: string, entity: number) => {
@@ -566,11 +590,12 @@ describe('round', () => {
       expect(go('dot', entityOf(r, 'a'))).toMatchObject({ hit: true });
       // Each has their own cooldown; neither can accuse the other.
       expect(go('det', npc(r))).toMatchObject({ hit: false });
-      expect(r.guessesLeft).toBe(2);
+      expect(r.guessesLeft).toBe(5);
       for (let i = 0; i < 40; i++) r.step();
       expect(go('det', entityOf(r, 'dot'))).toHaveProperty('error');
       r.abandon('det');
       expect(r.result).toBeNull();
+      expect(r.publicState().detectives.map((d) => d.guessesLeft)).toEqual([0, 5]);
       expect(go('det', entityOf(r, 'b'))).toHaveProperty('error');
       for (const id of ['b', 'c']) {
         expect(go('dot', entityOf(r, id))).toMatchObject({ hit: true });
@@ -578,7 +603,7 @@ describe('round', () => {
       }
       expect(r.result?.outcome).toBe('detective');
       const by = Object.fromEntries(r.reveal(names).players.map((p) => [p.id, p]));
-      expect(by.dot).toMatchObject({ role: 'detective', fate: 'detective', points: 3 * POINTS.catch + POINTS.cleanSweep + 2 * POINTS.spareGuess });
+      expect(by.dot).toMatchObject({ role: 'detective', fate: 'detective', points: 3 * POINTS.catch + POINTS.cleanSweep + 5 * POINTS.spareGuess });
       expect(by.det).toMatchObject({ role: 'detective', fate: 'left', points: 0 });
 
       const q = new Round(1, { ...settings, detectives: 2 }, ['det', 'dot'], ['a', 'b'], 1);

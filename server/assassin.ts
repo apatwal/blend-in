@@ -1,22 +1,15 @@
-import { ASSASSIN_EYE_HEIGHT, ASSASSIN_POINTS, ASSASSIN_RESPAWN, ASSASSIN_SHOT_COOLDOWN, DT, OUTFIT_COUNT, TICK_RATE, VIEW_DELAY_MS, type Settings } from '../shared/constants';
-import { kindInfo } from '../shared/map';
+import { ASSASSIN_EYE_HEIGHT, ASSASSIN_NPC_HIT_COOLDOWN, ASSASSIN_POINTS, ASSASSIN_RESPAWN, ASSASSIN_SHOT_COOLDOWN, COMPUTER_ERRAND_EVERY, COMPUTER_GOOF_EVERY, DT, GOOF_CLOSE, OUTFIT_COUNT, POINTS, TICK_RATE, VIEW_DELAY_MS, type Settings } from '../shared/constants';
+import { ASSASSIN_RANGE, characterHit, shotTarget, type ShotRay, type ShotTarget } from '../shared/assassin-aim';
+import type { Kind } from '../shared/map';
 import { worldOf } from '../shared/maps';
-import { RUN, type PublicPlayer, type PublicRound, type Result, type Reveal, type SelfState, type ShotFeedback } from '../shared/protocol';
-import { Stage, visibleAct, type Body } from '../shared/sim';
+import { Press, RUN, type Objective, type PublicPlayer, type PublicRound, type Result, type Reveal, type SelfState, type ShotFeedback } from '../shared/protocol';
+import { visibleAct, type Body } from '../shared/sim';
 import { encodeSnapshot } from '../shared/snapshot';
 import { Brain, Town } from '../shared/town';
+import { assignErrands, finishErrand, tickGoof } from './disguise';
 
-const RANGE = 18;
 const HEARING_RANGE = 16;
 const REWIND_TICKS = Math.round(VIEW_DELAY_MS / (DT * 1000));
-
-interface AimTarget {
-  x: number;
-  z: number;
-  /** Height of the floor underfoot. */
-  floor: number;
-  height: number;
-}
 
 interface Fighter {
   playerId: string;
@@ -31,12 +24,22 @@ interface Fighter {
   eliminations: number;
   misses: number;
   deaths: number;
+  objectives: Objective[];
+  giggle: number;
+  rest: number;
+  goofs: number;
+  goofPoints: number;
   ack: number;
-  input: { seq: number; dir: number; run: boolean } | null;
+  input: { seq: number; dir: number; run: boolean; press: number } | null;
   lastInput: number;
 }
 
-const points = (p: Fighter) => p.eliminations * ASSASSIN_POINTS.elimination + p.misses * ASSASSIN_POINTS.miss;
+const errandsDone = (p: Fighter) => p.objectives.filter((o) => o.done).length;
+function points(p: Fighter) {
+  const done = errandsDone(p);
+  const errands = done * POINTS.objective + (done === p.objectives.length ? POINTS.allObjectives : 0);
+  return p.eliminations * ASSASSIN_POINTS.elimination + p.misses * ASSASSIN_POINTS.miss + errands + p.goofPoints;
+}
 
 export class AssassinRound {
   readonly mode = 'assassin';
@@ -49,14 +52,20 @@ export class AssassinRound {
   readonly parts = new Map<string, Fighter>();
   private readonly world;
   private readonly roundTicks;
-  private readonly history: AimTarget[][] = [];
+  private readonly history: ShotTarget[][] = [];
   onShot: (id: string, feedback: ShotFeedback) => void = () => {};
+  onObjective: (id: string, index: number) => void = () => {};
+  onGoof: (id: string, x: number, z: number, points: number, witnesses: string[]) => void = () => {};
 
   constructor(readonly number: number, private readonly settings: Settings, people: string[], bots: string[]) {
     this.practice = bots.length > 0;
     this.world = worldOf(settings.map);
     this.roundTicks = Math.round(settings.duration / DT);
     this.town = new Town(this.world, settings.npcCount + people.length + bots.length, settings.sprint);
+    this.town.onDone = (entity, kind) => {
+      const p = [...this.parts.values()].find((part) => part.entity === entity && part.computer && !part.left);
+      if (p) this.complete(p, kind);
+    };
     const available = this.town.bodies.map((_, id) => id);
     for (const id of [...people, ...bots]) {
       const index = Math.floor(Math.random() * available.length);
@@ -70,6 +79,8 @@ export class AssassinRound {
     this.parts.set(playerId, {
       playerId, entity, computer, left: false, away: false, spawnedAt: this.tick, respawnAt: 0, nextShot: 0, clue: null,
       eliminations: previous?.eliminations ?? 0, misses: previous?.misses ?? 0, deaths: previous?.deaths ?? 0,
+      objectives: previous?.objectives ?? assignErrands(this.world), giggle: previous?.giggle ?? this.settings.giggles * (0.6 + Math.random() * 0.5),
+      rest: previous?.rest ?? 0, goofs: previous?.goofs ?? 0, goofPoints: previous?.goofPoints ?? 0,
       ack: 0, input: null, lastInput: 0,
     });
     if (!computer) this.town.brains[entity] = null;
@@ -89,7 +100,8 @@ export class AssassinRound {
   input(id: string, seq: number, dir: number, keys: number) {
     const p = this.parts.get(id);
     if (!p || p.left || p.respawnAt || this.phase !== 'playing' || seq <= (p.input?.seq ?? p.ack)) return;
-    p.input = { seq, dir, run: !!(keys & RUN) };
+    const press = keys & 3;
+    p.input = { seq, dir, run: !!(keys & RUN), press: press || p.input?.press || Press.None };
     p.lastInput = this.tick;
   }
 
@@ -121,50 +133,58 @@ export class AssassinRound {
     this.town.brains[p.entity] = null;
   }
 
-  private pose(b: Body): AimTarget {
-    return {
-      x: b.x, z: b.z, floor: this.world.floorAt(b.x, b.z),
-      height: b.stage === Stage.Acting && kindInfo(this.world.slots[b.slot].kind).seated ? 1.2 : 1.75,
-    };
+  private targets(): ShotTarget[] {
+    return this.town.bodies.map((body) => this.pose(body));
+  }
+  private pose(body: Body): ShotTarget {
+    return shotTarget(this.world, { x: body.x, z: body.z, act: visibleAct(this.world, body) });
   }
 
-  private targets(): AimTarget[] {
-    return this.town.bodies.map((body) => this.pose(body));
+  private complete(p: Fighter, kind: Kind) {
+    const i = finishErrand(p, kind, this.settings.calm ? this.settings.giggles : 0);
+    if (i >= 0) this.onObjective(p.playerId, i);
+  }
+
+  private hear(p: Fighter, x: number, z: number) {
+    p.clue = { x, z, readyAt: this.tick + TICK_RATE / 2, expires: this.tick + TICK_RATE * 2 };
+  }
+
+  private goof(p: Fighter, asked: boolean) {
+    const goof = tickGoof(this.town, p, this.settings.giggles, asked);
+    if (!goof) return;
+    const { x, z } = this.town.bodies[p.entity];
+    const witnesses: string[] = [];
+    let close = false;
+    for (const other of this.parts.values()) {
+      if (other === p || other.left || other.respawnAt) continue;
+      const b = this.town.bodies[other.entity];
+      const distance = Math.hypot(b.x - x, b.z - z);
+      close ||= distance < GOOF_CLOSE;
+      if (distance >= HEARING_RANGE) continue;
+      if (other.computer) this.hear(other, x, z);
+      else witnesses.push(other.playerId);
+    }
+    const earned = goof === 'forced' ? 0 : close ? POINTS.goofClose : POINTS.goof;
+    if (earned) p.goofs++;
+    p.goofPoints += earned;
+    this.onGoof(p.playerId, x, z, earned, witnesses);
   }
 
   /** Ray cast from eye level. The nearest character or solid scenery stops the shot. */
   private aim(by: Fighter, yaw: number, pitch: number): number | null {
     const me = this.town.bodies[by.entity];
-    const dx = Math.cos(yaw);
-    const dz = Math.sin(yaw);
     const flat = Math.cos(pitch);
-    const dy = -Math.sin(pitch);
     const eye = this.world.floorAt(me.x, me.z) + ASSASSIN_EYE_HEIGHT;
-    let nearest = this.world.clip(me.x, eye, me.z, dx * flat, dy, dz * flat, RANGE);
+    const ray: ShotRay = { x: me.x, y: eye, z: me.z, dx: Math.cos(yaw) * flat, dy: -Math.sin(pitch), dz: Math.sin(yaw) * flat };
+    let nearest = this.world.clip(ray.x, ray.y, ray.z, ray.dx, ray.dy, ray.dz, ASSASSIN_RANGE);
     let hit: number | null = null;
     const poses = by.computer ? this.targets() : this.history[0] ?? this.targets();
     const fresh = new Set([...this.parts.values()].filter((p) => !p.left && this.tick - p.spawnedAt <= REWIND_TICKS).map((p) => p.entity));
     for (const [entity, pose] of poses.entries()) {
       if (entity === by.entity || this.town.gone.has(entity)) continue;
-      const target = fresh.has(entity) ? this.pose(this.town.bodies[entity]) : pose;
-      const x = target.x - me.x;
-      const z = target.z - me.z;
-      const ahead = x * dx + z * dz;
-      const side = x * dz - z * dx;
-      const half = Math.sqrt(0.42 ** 2 - side ** 2);
-      if (!Number.isFinite(half)) continue;
-      let entry = Math.max(0, (ahead - half) / flat);
-      let exit = (ahead + half) / flat;
-      if (Math.abs(dy) < 1e-6) {
-        if (target.floor + target.height < eye || target.floor > eye) continue;
-      } else {
-        const bottom = (target.floor + 0.15 - eye) / dy;
-        const top = (target.floor + target.height - eye) / dy;
-        entry = Math.max(entry, Math.min(bottom, top));
-        exit = Math.min(exit, Math.max(bottom, top));
-      }
-      if (entry >= exit || entry >= nearest) continue;
-      nearest = entry;
+      const interval = characterHit(ray, fresh.has(entity) ? this.pose(this.town.bodies[entity]) : pose);
+      if (!interval || interval[0] >= nearest) continue;
+      nearest = interval[0];
       hit = entity;
     }
     return hit;
@@ -173,12 +193,14 @@ export class AssassinRound {
   shoot(id: string, yaw: number, pitch: number): Result {
     const by = this.parts.get(id);
     if (this.phase !== 'playing' || !by || by.left || by.respawnAt) return { ok: false, error: 'You need to be in play to shoot.' };
-    if (!Number.isFinite(yaw) || !Number.isFinite(pitch) || Math.abs(pitch) > 1.25) return { ok: false, error: 'Invalid aim.' };
+    if (!Number.isFinite(yaw) || !Number.isFinite(pitch) || Math.abs(pitch) > Math.PI / 2) return { ok: false, error: 'Invalid aim.' };
     if (by.nextShot > this.tick) return { ok: false, error: 'Wait a moment before shooting again.' };
-    by.nextShot = this.tick + ASSASSIN_SHOT_COOLDOWN * TICK_RATE;
+    const origin = this.town.bodies[by.entity];
+    if (origin.goof > 0) return { ok: false, error: 'Finish goofing off before shooting.' };
     const entity = this.aim(by, yaw, pitch);
     const victim = [...this.parts.values()].find((p) => !p.left && p.entity === entity);
-    const origin = this.town.bodies[by.entity];
+    const npcHit = entity !== null && !victim;
+    by.nextShot = this.tick + (npcHit ? ASSASSIN_NPC_HIT_COOLDOWN : ASSASSIN_SHOT_COOLDOWN) * TICK_RATE;
     if (victim) {
       by.eliminations++;
       victim.deaths++;
@@ -198,13 +220,14 @@ export class AssassinRound {
       if (p.left) continue;
       const body = this.town.bodies[p.entity];
       const distance = Math.hypot(body.x - origin.x, body.z - origin.z);
+      const nearby = !p.respawnAt && distance < HEARING_RANGE;
       if (p.computer) {
-        if (p !== by && !p.respawnAt && distance < HEARING_RANGE) {
-          p.clue = { x: origin.x, z: origin.z, readyAt: this.tick + TICK_RATE / 2, expires: this.tick + TICK_RATE * 2 };
-        }
-      } else if (p === by || p === victim || (!p.respawnAt && distance < HEARING_RANGE)) {
-        const result = p === by ? (victim ? 'elimination' : 'miss') : p === victim ? 'down' : undefined;
-        this.onShot(p.playerId, { volume: Math.max(0.1, 1 - distance / HEARING_RANGE), result });
+        if (p !== by && nearby) this.hear(p, origin.x, origin.z);
+      } else if (p === by || p === victim || nearby) {
+        const result = p === by ? (victim ? 'elimination' : npcHit ? 'npc-hit' : 'miss') : p === victim ? 'down' : undefined;
+        const feedback: ShotFeedback = { volume: Math.max(0.1, 1 - distance / HEARING_RANGE), result };
+        if (npcHit && p !== by) feedback.alert = { x: Math.round(origin.x), z: Math.round(origin.z) };
+        this.onShot(p.playerId, feedback);
       }
     }
     return { ok: true };
@@ -213,15 +236,15 @@ export class AssassinRound {
   private think(p: Fighter) {
     const me = this.town.bodies[p.entity];
     const clue = p.clue && p.clue.expires > this.tick ? p.clue : null;
-    if (p.nextShot > this.tick || (clue ? clue.readyAt > this.tick : Math.random() >= DT / 38)) return;
+    if (me.goof > 0 || p.nextShot > this.tick || (clue ? clue.readyAt > this.tick : Math.random() >= DT / 38)) return;
     let best = Infinity;
-    let target: AimTarget | null = null;
+    let target: ShotTarget | null = null;
     for (const [id, t] of this.targets().entries()) {
       if (id === p.entity || this.town.gone.has(id)) continue;
       const dx = t.x - me.x;
       const dz = t.z - me.z;
       const distance = Math.hypot(dx, dz);
-      if (distance < 1.2 || distance > RANGE) continue;
+      if (distance < 1.2 || distance > ASSASSIN_RANGE) continue;
       const score = clue ? Math.hypot(t.x - clue.x, t.z - clue.z) : distance;
       if (score >= best || (clue ? score > 4 : dx * Math.cos(me.h) + dz * Math.sin(me.h) < distance * 0.65)) continue;
       if (!this.world.sees(me.x, me.z, t.x, t.z)) continue;
@@ -250,12 +273,22 @@ export class AssassinRound {
         p.respawnAt = 0;
         p.spawnedAt = this.tick;
       }
-      if (p.computer) this.think(p);
-      else if (!p.away) {
+      if (p.computer) {
+        const brain = this.town.brains[p.entity];
+        if (brain && !brain.wish && Math.random() < DT / COMPUTER_ERRAND_EVERY) brain.wish = p.objectives.find((o) => !o.done)?.kind ?? null;
+        this.goof(p, Math.random() < DT / COMPUTER_GOOF_EVERY);
+        this.think(p);
+      } else if (!p.away) {
         const cmd = p.input;
-        if (cmd) p.ack = cmd.seq;
+        const press = cmd?.press;
+        if (cmd) {
+          p.ack = cmd.seq;
+          cmd.press = Press.None;
+        }
         const moving = cmd && this.tick - p.lastInput < 8;
-        this.town.drive(p.entity, moving ? cmd.dir : 0, false, !!moving && cmd.run);
+        this.goof(p, press === Press.Goof);
+        const done = this.town.drive(p.entity, moving ? cmd.dir : 0, press === Press.Interact, !!moving && cmd.run);
+        if (done) this.complete(p, done);
       }
     }
     this.town.stepNpcs();
@@ -273,7 +306,10 @@ export class AssassinRound {
     const p = this.parts.get(id);
     if (!p || p.left || this.phase === 'reveal') return null;
     const b = this.town.bodies[p.entity];
-    return [p.ack, b.x, b.z, b.h, b.stage, b.slot, b.t, b.armed ? 1 : 0, b.daze, b.goof, b.sprint, -1, 0, 0, 0, b.stamina, b.winded ? 1 : 0, -1, -1, Math.max(0, (p.respawnAt - this.tick) * DT), points(p)];
+    const giggle = this.settings.giggles ? Math.max(0, p.giggle) : -1;
+    const respawn = Math.max(0, (p.respawnAt - this.tick) * DT);
+    const shotWait = Math.max(0, (p.nextShot - this.tick) * DT);
+    return [p.ack, b.x, b.z, b.h, b.stage, b.slot, b.t, b.armed ? 1 : 0, b.daze, b.goof, b.sprint, giggle, p.rest, 0, 0, b.stamina, b.winded ? 1 : 0, -1, -1, respawn, points(p), shotWait];
   }
 
   statusOf(p: Fighter): PublicPlayer['status'] {
@@ -294,7 +330,7 @@ export class AssassinRound {
       roundNumber: this.number, outcome: this.mode, reason: 'assassin-time',
       players: ranked.map((p) => ({
         id: p.playerId, name: nameOf(p.playerId), entity: p.entity, role: this.mode, fate: 'survived', caughtAt: null,
-        objectivesDone: 0, objectivesTotal: 0, goofs: 0, points: points(p), award: null,
+        objectivesDone: errandsDone(p), objectivesTotal: p.objectives.length, goofs: p.goofs, points: points(p), award: null,
         assassin: { eliminations: p.eliminations, misses: p.misses, deaths: p.deaths },
       })),
     };
